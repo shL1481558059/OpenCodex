@@ -120,6 +120,10 @@ public static class ChannelCompatRequestRewriter
         }
 
         DropTools(payload, dropToolTypes, details);
+        if (dropToolTypes.Contains("tool_search"))
+        {
+            DropResponsesInputToolSearch(payload, details);
+        }
         DropToolChoice(payload, dropToolTypes, details);
         DropIncludeItems(payload, dropToolTypes, details);
     }
@@ -159,6 +163,61 @@ public static class ChannelCompatRequestRewriter
         }
 
         payload["tools"] = filtered;
+    }
+
+    private static void DropResponsesInputToolSearch(
+        Dictionary<string, object?> payload,
+        List<string> details)
+    {
+        if (!WebSearchPayload.TryAsList(JsonDictionaryValue.Get(payload, "input"), out var inputItems))
+        {
+            return;
+        }
+
+        foreach (var item in inputItems)
+        {
+            if (!WebSearchPayload.TryAsObject(item, out var inputItem))
+            {
+                continue;
+            }
+
+            var inputType = JsonDictionaryValue.String(inputItem, "type");
+            if (inputType is not ("additional_tools" or "tool_search_output"))
+            {
+                continue;
+            }
+
+            if (!WebSearchPayload.TryAsList(JsonDictionaryValue.Get(inputItem, "tools"), out var tools))
+            {
+                continue;
+            }
+
+            var filtered = new List<object?>();
+            foreach (var tool in tools)
+            {
+                if (WebSearchPayload.TryAsObject(tool, out var toolObject)
+                    && JsonDictionaryValue.String(toolObject, "type") == "tool_search")
+                {
+                    details.Add("drop_tool_type:tool_search");
+                    continue;
+                }
+
+                filtered.Add(tool);
+            }
+
+            if (filtered.Count == tools.Count)
+            {
+                continue;
+            }
+
+            if (filtered.Count == 0)
+            {
+                inputItem.Remove("tools");
+                continue;
+            }
+
+            inputItem["tools"] = filtered;
+        }
     }
 
     private static void DropToolChoice(

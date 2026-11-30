@@ -374,6 +374,71 @@ public sealed partial class ProxyCompatibilityTests : IClassFixture<OpenCodexApi
     }
 
     [Fact]
+    public void ChannelCompatRequestRewriter_DropToolTypes_RemovesResponsesInputTools()
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["input"] = new List<object?>
+            {
+                new Dictionary<string, object?>
+                {
+                    ["type"] = "additional_tools",
+                    ["tools"] = new List<object?>
+                    {
+                        new Dictionary<string, object?> { ["type"] = "namespace", ["name"] = "functions" },
+                        new Dictionary<string, object?> { ["type"] = "tool_search", ["execution"] = "client" }
+                    }
+                },
+                new Dictionary<string, object?>
+                {
+                    ["type"] = "tool_search_output",
+                    ["call_id"] = "call_search",
+                    ["tools"] = new List<object?>
+                    {
+                        new Dictionary<string, object?> { ["type"] = "namespace", ["name"] = "mcp" },
+                        new Dictionary<string, object?> { ["type"] = "tool_search", ["execution"] = "client" }
+                    }
+                },
+                new Dictionary<string, object?>
+                {
+                    ["type"] = "additional_tools",
+                    ["tools"] = new List<object?>
+                    {
+                        new Dictionary<string, object?> { ["type"] = "tool_search", ["execution"] = "client" }
+                    }
+                },
+                new Dictionary<string, object?> { ["type"] = "message", ["role"] = "user" }
+            }
+        };
+        var compat = new Dictionary<string, object?>
+        {
+            ["drop_tool_types"] = new List<object?> { "tool_search" }
+        };
+
+        var result = ChannelCompatRequestRewriter.Apply(payload, compat).Payload;
+
+        var input = Assert.IsType<List<object?>>(result["input"]);
+        var additionalTools = Assert.IsType<Dictionary<string, object?>>(input[0]);
+        var additionalToolTypes = Assert.IsType<List<object?>>(additionalTools["tools"])
+            .Select(item => Assert.IsType<Dictionary<string, object?>>(item)["type"]?.ToString())
+            .ToArray();
+        Assert.Equal(["namespace"], additionalToolTypes);
+
+        var searchOutput = Assert.IsType<Dictionary<string, object?>>(input[1]);
+        var searchOutputToolTypes = Assert.IsType<List<object?>>(searchOutput["tools"])
+            .Select(item => Assert.IsType<Dictionary<string, object?>>(item)["type"]?.ToString())
+            .ToArray();
+        Assert.Equal(["namespace"], searchOutputToolTypes);
+
+        var removeOnlyTools = Assert.IsType<Dictionary<string, object?>>(input[2]);
+        Assert.False(removeOnlyTools.ContainsKey("tools"));
+
+        var originalAdditionalTools = Assert.IsType<Dictionary<string, object?>>(
+            Assert.IsType<List<object?>>(payload["input"])[0]);
+        Assert.Equal(2, Assert.IsType<List<object?>>(originalAdditionalTools["tools"]).Count);
+    }
+
+    [Fact]
     public void WebSearchRequestPolicy_DisabledMode_RemovesWebSearchOnly()
     {
         var payload = new Dictionary<string, object?>
