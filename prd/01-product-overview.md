@@ -2,7 +2,7 @@
 
 > 需求前缀：`REQ-OV`  
 > 代码基线：`main@235da3f4`  
-> 最后核对日期：2026-09-30  
+> 最后核对日期：2026-12-05（前端重构与前端测试实测；后端测试基线未重跑）  
 > 文档性质：当前实现反向产品化整理（现状型 PRD）
 
 ## 1. 背景
@@ -250,7 +250,7 @@ OpenCodex 当前同时承担五类产品职责：
 - 两级缓存（CURRENT）：`TwoLevelCacheService` 为 L1 进程内 + Redis L2，并通过 Pub/Sub 广播失效；Redis 不可用时自动降级为纯 L1；
 - 内容寻址日志（CURRENT）：`LogContentCodec`/`LogContentStore` 按内容定义分块、SHA-256 标识、manifest 顺序引用，日志删除后回收无引用数据；
 - 渠道诊断与连接测试（CURRENT）：`ChannelDiagnosticsService` 以 SSE 返回 `channel_test.*` 事件，诊断载荷中的敏感键替换为 `...`；
-- xUnit 后端测试（90 个 `*Tests.cs` 测试类）、9 个 Node 前端状态测试文件；
+- xUnit 后端测试（90 个 `*Tests.cs` 测试类）；前端 node:test 13 文件/110 用例、Vitest 57 文件/440 用例、Playwright 15 用例（mock API，2026-12-05 实测），由 `.github/workflows/frontend-checks.yml` 在 `frontend/**` 变更的 PR/push 运行；
 - Docker 构建/部署制品和桌面发布工作流。
 
 ### 9.2 当前基线明确缺少或未完成
@@ -259,7 +259,7 @@ OpenCodex 当前同时承担五类产品职责：
 - 全局登录限流、账户锁定和 CSRF Token；
 - 深度 readiness；
 - 日志保留、归档、配额和单条删除策略；
-- 完整前端测试脚本、E2E 和 PR 质量门禁；
+- 前端错误采集、视觉回归、真实后端 E2E、a11y 自动化和后端/Rust PR 质量门禁（前端 lint/typecheck/单测/组件测试/构建/E2E 已由 `frontend-checks.yml` 落地）；
 - 生产级桌面签名、公证和自动更新；
 - 正式性能与容量指标；
 - 完整备份恢复与自动回滚；

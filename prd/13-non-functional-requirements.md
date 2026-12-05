@@ -9,7 +9,7 @@
 | 产品 | OpenCodex Proxy |
 | 基线提交 | `235da3f4a0ec60ce31891a80938105767872685e` |
 | 文档状态 | 当前实现基线审计 + 目标要求；SLA/SLO 数值待基准测试 |
-| 最后核对日期 | 2026-09-30 |
+| 最后核对日期 | 2026-12-05（前端测试与 CI 为 2026-12-05 实测；后端测试基线未重跑） |
 | 事实来源 | 服务端、前端、Tauri、Docker、CI、测试源码与部署文件 |
 | 目标读者 | 产品、架构、研发、测试、运维、安全与发布负责人 |
 
@@ -393,23 +393,26 @@ flowchart TD
 - 未发现显式 `Skip`；
 - 基线提交 `main@235da3f4` 的仓库记录为 1029 个测试全绿（`doc/implemented-logic.md`；本次核对未重跑 `dotnet test`）。
 
-前端有 9 个 `node:test` 测试文件（`frontend/src` 与 `frontend/src/api`），在 `frontend/` 下执行 `node --test` 可发现并通过 68 个用例；但 `frontend/package.json` 没有 `test` 脚本，CI 也不运行它们。当前有 2 个 GitHub Actions workflow：`deploy-dev.yml`（push `main` 或手动）执行前端 `ci`+`build` 与后端测试并构建推送 dev 镜像；`desktop-release.yml`（手动或 `v*` tag）执行后端测试与三平台桌面构建；普通 PR 仍无门禁。
+前端测试与 CI（2026-12-05 实测）：`frontend/` 下 `node --test` 13 个文件（12 个 `src/**/*.test.js` + `e2e/mock-api-server.test.mjs`）/110 用例通过（含跨块 CRLF 事件名/错误终态回归），`npx vitest run` 57 个文件/440 用例通过（happy-dom + @vue/test-utils，含 `useUnsavedChanges` 与日志连续翻页一致性），`npm run test:e2e` 15 个 Playwright 用例通过（自启 mock API 18099 与 Vite 5174，不依赖真实后端，含未保存弹窗离开/关闭确认、注销前确认、401 失效放行回归）。`frontend/package.json` 已有 `test`/`test:unit`/`test:component`/`test:e2e`/`typecheck`/`typecheck:e2e`/`lint`/`check` 脚本；新增 `.github/workflows/frontend-checks.yml` 在 `frontend/**` 变更的 PR/push 跑 lint、typecheck、typecheck:e2e、`npm test`、build 与 E2E。`deploy-dev.yml` 仍只做前端 `ci`+`build`，`desktop-release.yml` 不跑前端；二者未接入前端 lint/test/E2E；后端 `dotnet test` 本次未重跑，基线数字沿用仓库记录（1029 个测试全绿）。
 
 ### 10.2 质量门禁缺口
 
 | 门禁 | 当前状态 |
 |---|---|
 | PR 后端测试 | 无 |
-| 前端单元测试 | 9 个文件存在，未接入脚本/CI |
-| 前端 lint/typecheck | 无 |
+| 前端单元测试 | 已接入：node:test 13 文件/110 用例 + Vitest 57 文件/440 用例，由 `frontend-checks.yml` 在 PR/push 执行 |
+| 前端 lint/typecheck | 已接入 `frontend-checks.yml` |
 | Rust test/clippy/fmt | 无 |
 | 代码覆盖率 | 无采集与阈值 |
-| 浏览器 E2E | 无 CI 门禁 |
+| 浏览器 E2E | 已接入 mock API 冒烟 15 用例（含未保存变更保护与认证失效边界回归）；真实后端/移动矩阵/视觉回归无门禁 |
 | Docker 构建/冒烟 | release 外无门禁 |
 | SQLite/PostgreSQL 双 provider 集成 | 未形成独立 CI matrix |
 | 性能回归 | 流式局部断言存在，无正式基准平台 |
 | 安全扫描/SBOM | 无 |
 | Markdown 链接与需求编号检查 | 无 |
+| 前端错误采集 | 无（见 REQ-UI-046/TBD-UI-010） |
+| chunk 预算 | 未冻结，仅有 `chunkSizeWarningLimit=550` 构建警告阈值 |
+| deploy-dev/desktop-release 前端 lint/test/E2E | 未接入（deploy-dev 仅前端 `ci`+`build`；desktop-release 不跑前端）；门禁为独立 `frontend-checks.yml` |
 
 ---
 
@@ -460,7 +463,7 @@ flowchart TD
 | REQ-NFR-019 | MUST | 日志正文损坏必须被检测，不得静默返回错误内容。 | 已实现一部分 | 修改块数据、长度、顺序、manifest hash，读取均返回明确数据损坏错误且不返回伪完整正文。 |
 | REQ-NFR-020 | MUST | 数据库请求日志必须具有保留、配额、清理和归档策略。 | 缺口/TBD | 确定保留期和容量阈值；超限告警、批量清理、共享块回收、备份恢复测试通过。 |
 | REQ-NFR-021 | MUST | SQLite 与 PostgreSQL 必须对相同业务契约保持迁移和查询兼容。 | 双迁移存在 | CI 双 provider matrix 执行迁移、核心 CRUD、日志写读与清理；snapshot 漂移使构建失败。 |
-| REQ-NFR-022 | MUST | 普通 PR 和主分支 push 必须执行后端测试、前端单测与生产构建。 | 部分实现 | `deploy-dev.yml` 在 push `main` 运行后端测试与前端 build，但不运行前端 Node 测试；PR 无门禁；前端 9 个 Node 测试通过标准 npm script 运行。 |
+| REQ-NFR-022 | MUST | 普通 PR 和主分支 push 必须执行后端测试、前端单测与生产构建。 | 部分实现（前端 PR 门禁已建） | `frontend-checks.yml` 在 `frontend/**` 变更的 PR/push 执行 lint/typecheck/typecheck:e2e/`npm test`/build/E2E；`deploy-dev.yml` 在 push `main` 运行后端测试与前端 build，但不运行前端测试；后端 PR 门禁仍缺。 |
 | REQ-NFR-023 | SHOULD | CI 应执行 Rust fmt/clippy/test 与桌面端最小冒烟。 | 缺口 | 三平台或批准的代表平台运行对应检查；sidecar 启动、管理台打开、退出清理测试通过。 |
 | REQ-NFR-024 | MUST | 发布产物必须可复现并锁定依赖。 | 缺口 | 提交 `Cargo.lock`；Node 使用 lockfile；工具链版本固定；同一提交两次构建的差异在批准范围内。 |
 | REQ-NFR-025 | MUST | 桌面正式产物必须具备平台适用的签名和完整性验证。 | 缺口 | macOS 签名并 notarize、Windows签名、Linux校验和/仓库策略通过；安装系统不显示未知发布者（平台允许范围内）。 |
@@ -483,7 +486,7 @@ flowchart TD
 
 | 阶段 | MUST 门禁 | 当前基线 |
 |---|---|---|
-| PR | 编译、后端测试、前端 test/build、文档链接与需求编号检查、秘密扫描 | 未建立完整门禁 |
+| PR | 编译、后端测试、前端 test/build、文档链接与需求编号检查、秘密扫描 | 前端 lint/typecheck/test/build/E2E 已由 `frontend-checks.yml` 对 `frontend/**` 生效；后端测试、文档检查、秘密扫描仍无 PR 门禁 |
 | 主分支 | SQLite/PostgreSQL matrix、Redis故障测试、协议矩阵、容器构建 | 未建立 |
 | Release Candidate | 性能基准、迁移演练、备份恢复、桌面冒烟、安全扫描 | 未建立 |
 | Tag 发布 | 已签名产物、SBOM、校验和、发行说明、已知风险 | 当前仅后端测试 + 三平台构建 |
@@ -519,7 +522,7 @@ flowchart TD
 | 无登录/API限流 | 高 | 爆破、滥用和成本攻击 |
 | 无正式日志保留/配额 | 高 | 数据库无限增长、磁盘耗尽 |
 | 自动迁移无发布前恢复演练 | 高 | 启动失败或不可逆数据损失 |
-| PR 不运行 CI | 高 | 回归直到 tag 发布才暴露 |
+| PR 不运行 CI（前端路径除外） | 高 | 前端 `frontend/**` 变更已有门禁；后端/Rust/迁移回归仍到 tag 发布才暴露 |
 | Redis 首次失败需重启才能重新创建连接 | 中 | 多实例长期退化 |
 | 容量分布式锁失败时无锁占位 | 中 | 极端竞态轻微超限 |
 | Tauri 无 CSP、release 仍开 DevTools | 中 | 桌面攻击面扩大 |

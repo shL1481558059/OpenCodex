@@ -1,0 +1,440 @@
+/*
+ * 请求日志（logs）：筛选区、活跃筛选条、日志表格、列设置、自动刷新菜单与 JSON 详情。
+ * 对应 modules/logs/views/LogsView.vue；1500/900/600 断点跟随本文件。
+ */
+
+.log-filter-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px 24px;
+  margin-bottom: 20px;
+}
+
+.log-filter-form .el-form-item {
+  margin: 0;
+}
+
+.log-filter-form .el-form-item__label {
+  justify-content: flex-start;
+  padding-right: 12px;
+  width: 68px;
+}
+
+.log-filter-form .el-form-item__content,
+.log-filter-form .el-autocomplete,
+.log-filter-form .el-select,
+.log-filter-form .el-button {
+  width: 100%;
+}
+
+.log-filter-actions {
+  grid-column: span 1;
+  padding-left: 68px;
+}
+
+/* Request-log filters use a compact first row and an optional advanced area. */
+
+.log-filter-shell {
+  width: 100%;
+  margin-bottom: 20px;
+}
+
+.log-filter-quick {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.2fr) minmax(220px, 1.8fr) repeat(3, minmax(100px, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-bg-color);
+}
+
+.log-filter-quick .el-form-item {
+  min-width: 0;
+  margin: 0;
+}
+
+.log-filter-quick .el-form-item__label {
+  width: auto;
+  min-width: 0;
+  padding-right: 8px;
+  white-space: nowrap;
+}
+
+.log-filter-quick .el-form-item__content,
+.log-filter-quick .el-input,
+.log-filter-quick .el-autocomplete,
+.log-filter-quick .el-select {
+  min-width: 0;
+  width: 100%;
+}
+
+.log-filter-quick__range,
+.log-filter-quick__identity {
+  min-width: 0;
+}
+
+.log-filter-quick__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: max-content;
+  padding-left: 0;
+  white-space: nowrap;
+}
+
+.log-filter-quick .el-button {
+  width: auto;
+  margin-left: 0;
+}
+
+.log-filter-advanced-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  white-space: nowrap;
+}
+
+.log-filter-identity-control {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  gap: 8px;
+}
+
+.log-filter-identity-control__type {
+  flex: 0 1 132px;
+  min-width: 112px;
+}
+
+.log-filter-identity-control__value {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.log-filter-identity-control .el-input,
+.log-filter-identity-control .el-autocomplete,
+.log-filter-identity-control .el-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.log-filter-advanced-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px 20px;
+  margin: 0;
+}
+
+.log-filter-advanced-form .el-form-item {
+  min-width: 0;
+  margin: 0;
+}
+
+.log-filter-advanced-form .el-form-item__content,
+.log-filter-advanced-form .el-input,
+.log-filter-advanced-form .el-autocomplete,
+.log-filter-advanced-form .el-select,
+.log-filter-advanced-form .el-date-editor {
+  min-width: 0;
+  width: 100%;
+}
+
+.log-filter-advanced-form--drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.log-filter-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.log-filter-section__title {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  color: var(--el-text-color-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.log-filter-help {
+  margin-top: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.log-filter-drawer__pending {
+  margin-bottom: 16px;
+}
+
+.log-filter-advanced-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-left: 0;
+}
+
+.log-filter-advanced-actions > span:first-child {
+  margin-right: auto;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.log-filter-advanced-actions .el-button {
+  width: auto;
+  margin-left: 0;
+}
+
+.log-active-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-height: 32px;
+  margin-top: 10px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.log-active-filters__label {
+  flex: 0 0 auto;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.log-active-filters__list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.log-active-filters__pending {
+  color: var(--el-color-warning-dark-2);
+  white-space: nowrap;
+}
+
+.log-active-filters .el-tag {
+  max-width: 100%;
+}
+
+.log-active-filters .el-tag__content {
+  max-width: min(360px, 70vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-table .el-table__cell {
+  padding: 5px 0;
+}
+
+.log-column-settings__header,
+.log-column-settings__item,
+.log-column-settings__actions {
+  display: flex;
+  align-items: center;
+}
+
+.log-column-settings__header,
+.log-column-settings__item {
+  justify-content: space-between;
+}
+
+.log-column-settings__header {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.log-column-settings__list {
+  display: grid;
+  gap: 4px;
+}
+
+.log-column-settings__item {
+  min-height: 32px;
+  gap: 8px;
+}
+
+.log-column-settings__actions {
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.pagination-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.log-auto-refresh-menu {
+  min-width: 180px;
+}
+
+.log-auto-refresh-menu__title {
+  margin: 6px 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+}
+
+.log-auto-refresh-menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 128px;
+  gap: 24px;
+}
+
+.log-auto-refresh-menu__item .el-icon {
+  color: var(--el-color-primary);
+}
+
+.json-view {
+  margin: 0;
+  padding: 12px;
+  max-height: 60vh;
+  overflow: auto;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.json-view-frame {
+  position: relative;
+}
+
+.json-view--with-action {
+  padding-top: 44px;
+}
+
+.json-copy-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+}
+
+@media (max-width: 1500px) {
+  .log-filter-quick {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .log-filter-quick__identity {
+    grid-column: span 2;
+  }
+
+  .log-filter-quick__actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 900px) {
+  .log-filter-form {
+    grid-template-columns: 1fr;
+  }
+
+  .log-filter-actions {
+    padding-left: 0;
+  }
+
+  .log-filter-shell {
+    margin-bottom: 16px;
+  }
+
+  .log-filter-quick {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    padding: 12px;
+  }
+
+  .log-filter-quick__range,
+  .log-filter-quick__identity,
+  .log-filter-quick__actions {
+    grid-column: 1 / -1;
+  }
+
+  .log-filter-quick__actions {
+    justify-content: flex-start;
+  }
+
+  .log-filter-advanced-form--drawer {
+    gap: 18px;
+  }
+
+  .log-active-filters {
+    align-items: flex-start;
+  }
+
+  .log-active-filters__list {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 600px) {
+  .log-filter-quick .el-input__wrapper,
+  .log-filter-quick .el-select__wrapper {
+    min-height: 44px;
+  }
+
+  .log-filter-quick {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .log-filter-quick .el-form-item {
+    display: flex;
+    align-items: stretch;
+  }
+
+  .log-filter-quick .el-form-item__label {
+    flex: 0 0 68px;
+  }
+
+  .log-filter-identity-control {
+    gap: 6px;
+  }
+
+  .log-filter-identity-control__type {
+    flex-basis: 112px;
+    min-width: 96px;
+  }
+
+  .log-filter-quick__actions,
+  .log-filter-advanced-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .log-filter-quick__actions .el-button,
+  .log-filter-advanced-actions .el-button {
+    width: 100%;
+    min-height: 44px;
+    margin-left: 0;
+  }
+
+  .log-active-filters__label {
+    flex-basis: 100%;
+  }
+
+  .log-active-filters .el-tag__content {
+    max-width: calc(100vw - 96px);
+  }
+
+  .log-column-settings__actions .el-button {
+    min-height: 44px;
+  }
+}

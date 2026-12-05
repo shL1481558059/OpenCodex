@@ -3,6 +3,8 @@
 config.json
 real-codex-e2e.parameters.json
 logs/
+# 前端 logs 业务模块目录与根目录运行日志同名，需要显式取消忽略
+!/frontend/src/modules/logs/
 .playwright-cli/
 .postgres-data/
 .redis-data/

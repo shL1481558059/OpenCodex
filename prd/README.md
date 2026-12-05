@@ -2,7 +2,7 @@
 
 > 文档类型：基于当前代码反向整理的现状型 PRD  
 > 代码基线：`main@235da3f4`  
-> 基线日期：2026-08-17（最后核对：2026-09-30）  
+> 基线日期：2026-08-17（最后核对：2026-12-05，含前端重构事实与前端测试实测；后端测试基线未重跑）  
 > 产品版本：OpenCodex `0.1.0`（以 `src-tauri/tauri.conf.json` 为准）  
 > 文档状态：已完成（现状基线版；标记为 TBD 的产品决策仍需负责人确认）  
 > 主要读者：产品、设计、前端、后端、测试、运维、安全、项目负责人
@@ -225,9 +225,9 @@ flowchart LR
 4. Images 控制器依赖的 `IProxyImagesEndpointService` 生产实现和 DI 注册已确认缺失，真实请求当前不可用；
 5. LAN 模式监听 `0.0.0.0`，但默认仍是明文 HTTP；
 6. `/health` 仅证明进程响应，不证明数据库、Redis、迁移或上游健康；
-7. 已有 `deploy-dev.yml` 与 `desktop-release.yml` 两条工作流，但均不运行前端 `node --test`，浏览器 E2E 仍缺失；
+7. 已有 `deploy-dev.yml`、`desktop-release.yml` 与 `frontend-checks.yml` 三条工作流：前端 lint/typecheck/test/build/E2E 已在 `frontend/**` 变更的 PR/push 由独立 workflow 门禁；`deploy-dev.yml`/`desktop-release.yml` 仍未接入前端 lint/test/E2E（前者仅 `ci`+`build`），E2E 使用 mock API 而非真实后端；
 8. 当前缺少日志保留期、容量上限、备份恢复、RTO/RPO 和正式 SLA；
-9. 管理台无 URL 路由深链、全局会话失效处理和统一未保存变更保护；
+9. 管理台已于 2026-12-05 重构具备 URL 路由深链、全局 401 会话失效处理与六个模块的未保存变更保护（路由离开/刷新确认、弹窗/抽屉关闭确认、注销前统一确认、公共路由放行），但仍无全局错误边界（chunk 失败恢复）、跨页草稿持久化，日志筛选草稿也未纳入保护；
 10. 旧的 `doc/` 技术文档已精简为 `implemented-logic.md` 与 `unimplemented-plans.md` 两篇（前者随 `db0fd60` 更新）；`docs/` 已删除，历史细节只在 git 历史中可查；PRD 以当前代码为准；
 11. 多代理 v2 为单实例实现：`MultiAgentRunStore` 与 `db0fd60` 引入的 `MultiAgentClientStore` 均只做本实例 JSON 快照持久化（客户端协同组清单位于 `MultiAgent:StateDirectory` 的 `client-bindings/` 子目录），快照没有加密、保留期与容量上限，也无多实例共享状态（TBD-MA-002/004）；
 12. 峰谷计费批 5 未完成：日志列表与详情已展示峰/谷（`pricing_phase`），但不展示 `phase_source` 与价格快照，也没有只读试算端点（TBD-RSK-14 / REQ-OBS-022/023）。
@@ -273,4 +273,5 @@ flowchart LR
 | 桌面端 | `src-tauri/` |
 | 构建脚本 | `scripts/`、`Dockerfile` |
 | 部署 | `docker-compose-*.yml`、`DEPLOYMENT.md`、`update_remote_image*.sh` |
+| 前端 CI | `.github/workflows/frontend-checks.yml`（lint/typecheck/test/build/E2E） |
 | 发布 CI | `.github/workflows/desktop-release.yml` |

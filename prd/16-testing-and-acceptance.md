@@ -2,7 +2,7 @@
 
 > 需求前缀：`REQ-TST`  
 > 代码基线：`main@235da3f4`  
-> 最后核对日期：2026-09-30  
+> 最后核对日期：2026-12-05（前端测试与 CI 为 2026-12-05 实测；后端测试基线未重跑）  
 > 目标：建立从需求、接口、协议、数据到发布形态的完整质量门禁
 
 ## 1. 质量原则
@@ -32,19 +32,13 @@
 
 ### 2.2 前端
 
-当前存在 9 个 `node:test` 测试文件：
+2026-12-05 前端整体重构后，测试分三层（命令均在 `frontend/` 下执行）：
 
-- `frontend/src/channelImagesState.test.js`；
-- `frontend/src/channelOrdering.test.js`；
-- `frontend/src/channelTestState.test.js`；
-- `frontend/src/channelTestStream.test.js`；
-- `frontend/src/logTps.test.js`；
-- `frontend/src/modelCatalogImportState.test.js`；
-- `frontend/src/pricingOffPeak.test.js`；
-- `frontend/src/visionTransferState.test.js`；
-- `frontend/src/api/sseClient.test.js`。
+- `node --test`：13 个测试文件（12 个 `src/**/*.test.js` + `e2e/mock-api-server.test.mjs`）、110 个用例通过（Node v24 实测全绿），覆盖各模块 `state/` 纯逻辑、`shared/realtime/sseClient`、`styles/index.test.js` 结构校验与 mock API 契约；其中 `channelTestStream.test.js` 含 LF/CRLF/CR 行结束符解析与跨块事件名/错误终态的回归用例；
+- `npx vitest run`：57 个 `src/**/*.spec.ts`、440 个用例通过（Vitest 5 + happy-dom + @vue/test-utils），覆盖 router guard/url、session store、模块 composables（含日志连续翻页一致性）、`shared/composables/useUnsavedChanges`、`shared/http/client` 与工具函数；
+- `npm run test:e2e`：Playwright 15 个用例通过（`auth.spec.ts`、`admin-smoke.spec.ts`、`unsaved-changes.spec.ts`），自启 mock API（127.0.0.1:18099）与 Vite（127.0.0.1:5174），不依赖真实后端；`unsaved-changes.spec.ts` 覆盖未保存弹窗路由离开/关闭确认、注销前确认草稿与 401 失效跳登录不被拦截。
 
-在 `frontend/` 下执行 `node --test` 可发现这 9 个文件并运行 68 个用例（Node v24.18.0 实测全绿）；但 `frontend/package.json` 没有标准 `test` 脚本，CI 也未运行这些测试。
+`frontend/package.json` 已提供 `test`（`node --test && vitest run`）、`test:unit`、`test:component`、`test:e2e`、`typecheck`、`typecheck:e2e`、`lint`、`check` 脚本；`npm run check` 串联 lint + typecheck + typecheck:e2e + test + build。测试文件路径已从根级迁入 `src/modules/<domain>/state`、`src/modules/<domain>/composables`、`src/shared/**`。
 
 ### 2.3 桌面端
 
@@ -52,12 +46,13 @@
 
 ### 2.4 CI
 
-当前有 2 个 workflow：
+当前有 3 个 workflow：
 
-- `deploy-dev.yml`：push `main` 或手动触发；validate 执行 `npm --prefix frontend ci`、`npm --prefix frontend run build` 与 `dotnet test opencodex_proxy/OpenCodex.sln --configuration Release`，随后构建推送 GHCR dev 镜像（`dev-<commit>`）并部署 dev；
-- `desktop-release.yml`：手动或 `v*` tag 触发；validate 只跑后端测试，随后三平台桌面构建。
+- `deploy-dev.yml`：push `main` 或手动触发；validate 执行 `npm --prefix frontend ci`、`npm --prefix frontend run build` 与 `dotnet test opencodex_proxy/OpenCodex.sln --configuration Release`，随后构建推送 GHCR dev 镜像（`dev-<commit>`）并部署 dev；未接入前端 lint/typecheck/test/e2e。
+- `desktop-release.yml`：手动或 `v*` tag 触发；validate 只跑后端测试，随后三平台桌面构建；未接入前端检查。
+- `frontend-checks.yml`（2026-12-05 新增）：`frontend/**` 或自身变更的 PR/push 及手动触发；quality job 执行 `npm ci`、lint、typecheck、typecheck:e2e、`npm test`、build 并上传 `frontend-dist` 产物；e2e job 安装 chromium 后运行 `npm run test:e2e`。
 
-两个 workflow 都不运行前端 node 测试、前端 lint/typecheck、Rust 测试、Docker 冒烟、安全扫描或 E2E；普通 PR 没有任何自动门禁。
+前端质量门禁已覆盖 PR；后端测试、Rust 测试、Docker 冒烟、安全扫描仍没有 PR 门禁。E2E 使用 mock API，不覆盖真实后端联调与移动矩阵。
 
 ### 2.5 当前真实环境和测试工具缺口
 
@@ -66,8 +61,8 @@
 - PostgreSQL 端到端零覆盖：`ObservabilityAggregationSqlTests.PostgresBucketQuery_TranslatesFloorAndDoesNotCastToBigint` 只对 `DbContext` 执行 `ToQueryString()`（连接串为 `Host=localhost;Database=none;...`），没有真实 PG 实例；迁移、CRUD、统计聚合均未在 PostgreSQL 上端到端运行；
 - 未发现连接真实 Redis 的共享状态、多实例一致性或网络分区测试，现有 Redis 相关单测主要使用 `redis: null`、Fake 或进程内状态；
 - 未发现正式的数据库备份恢复、从上一发布版本升级、迁移失败恢复或回滚数据校验；
-- 没有浏览器 E2E 基础设施：仓库没有 Playwright/Cypress 配置与用例；
-- 没有超大 SSE 日志详情的性能/内存用例：日志详情仍为一次获取整包并整体渲染（`Logs.vue` 的 `/logs/{id}` 详情路径）；
+- 浏览器 E2E 已落地 Playwright 冒烟（12 用例，mock API），但未覆盖真实后端联调、移动视口、关键 CRUD 与视觉回归；
+- 没有超大 SSE 日志详情的性能/内存用例：日志详情仍为一次获取整包并整体渲染（`modules/logs/views/LogsView.vue` 的 `/logs/{id}` 详情路径）；
 - 工具 schema `$ref` 展开的节点预算/深度降级分支（`MaxSchemaExpansionNodes`/`MaxSchemaDefDepth` 触发的 `LooseObjectSchema` 降级）没有直接用例，现有用例只覆盖自引用环与普通内联；
 - Web Search 已有代理服务级多轮、混合工具、预算和异常测试；真实 HTTP/Tavily 联调及多实例 Redis 仍需单独验收；
 - 旧的手工脚本（`capture_real_sse.sh`、`extract_sse_test_data.sh`、`test_streaming.py`）已在基线中删除（`scripts/` 现只有 `deploy-ocxp-dev.sh` 与 `prepare_tauri_sidecar.mjs`），不再是验收证据来源。
@@ -133,6 +128,8 @@ flowchart TB
 - 移动端关键页面；
 - Tauri sidecar 重启与托盘；
 - Docker 升级和回滚。
+
+当前实现（2026-12-05 实测）：Playwright 3 个文件/15 个用例覆盖首次初始化、登录/退出/redirect、八页导航与标题、深链刷新、角色菜单与超管路由拦截，以及未保存弹窗的路由离开/关闭确认、注销前确认草稿（取消保持登录）、401 失效跳登录不被拦截；渠道/Key 管理、移动端、Docker/Tauri 流程仍未覆盖。
 
 ## 4. 认证与权限测试矩阵
 
@@ -416,6 +413,19 @@ SQL 级验收设施：`Infrastructure/SqlCapture.cs`（`DbCommandInterceptor`）
 - 200% 缩放；
 - 屏幕阅读器关键流程。
 
+### 9.5 当前自动化分层（2026-12-05 实测）
+
+| 层次 | 工具 | 位置 | 命令 | 实测结果 |
+|---|---|---|---|---|
+| 纯逻辑/结构 | node:test | `src/**/*.test.js`、`e2e/mock-api-server.test.mjs` | `npm run test:unit` | 13 个文件 / 110 用例通过（含跨块 CRLF 事件名回归） |
+| 组件/组合式 | Vitest 5 + happy-dom + @vue/test-utils | `src/**/*.spec.ts` | `npm run test:component` | 57 个文件 / 440 用例通过 |
+| 端到端 | Playwright + mock API server | `e2e/*.spec.ts`（含 `unsaved-changes.spec.ts`） | `npm run test:e2e` | 15 个用例通过 |
+| 类型 | vue-tsc / tsc | `tsconfig.json`、`e2e/tsconfig.json` | `npm run typecheck`、`npm run typecheck:e2e` | 通过 |
+| 静态检查 | ESLint（flat config） | 全仓库 | `npm run lint` | 通过 |
+| CI | GitHub Actions | `.github/workflows/frontend-checks.yml` | PR/push `frontend/**` 变更 | quality + e2e 两个 job |
+
+已覆盖：登录/退出/redirect、八页菜单与标题、深链刷新、初始化、角色菜单与超管路由拦截、未保存弹窗的路由离开/关闭确认、注销前确认草稿、401 失效跳登录不被拦截、日志连续翻页一致性、router guard/url、session store、各模块纯逻辑与组合式、SSE 客户端。未覆盖：真实后端 E2E、关键 CRUD 全链路、移动视口矩阵、视觉回归、axe/键盘自动化、错误采集与 chunk 失败；`deploy-dev.yml`/`desktop-release.yml` 未接入前端 lint/test/E2E。
+
 ## 10. 桌面端测试
 
 - sidecar 启动和端口等待；
@@ -475,6 +485,8 @@ SQL 级验收设施：`Infrastructure/SqlCapture.cs`（`DbCommandInterceptor`）
 - 关键协议矩阵；
 - Secret 和依赖扫描；
 - PRD/接口/迁移变更检查。
+
+当前基线（2026-12-05）：前端 lint/typecheck/unit/component/build/E2E 已由独立 `frontend-checks.yml` 在 `frontend/**` 变更的 PR/push 执行；后端 build+测试、Rust、双 provider 迁移矩阵、Secret/依赖扫描仍无统一 PR 门禁。
 
 ### 12.2 Release 门禁
 
@@ -537,5 +549,7 @@ SQL 级验收设施：`Infrastructure/SqlCapture.cs`（`DbCommandInterceptor`）
 | 多代理 | `MultiAgentResponseServiceTests.cs`、`MultiAgentWebSocketTests.cs`、`MultiAgentRunStoreTests.cs`、`MultiAgentV2PolicyTests.cs`、`MultiAgentClientProtocolTests.cs`、`MultiAgentClientWebSocketTests.cs`、`MultiAgentClientStoreTests.cs` |
 | 渠道诊断与目录同步 | `ChannelDiagnosticsGuardTests.cs`、`ChannelDiagnosticsLogTests.cs`、`ModelCatalogSyncServiceTests.cs`、`CodexOfficialModelCatalogServiceTests.cs` |
 | 工具 schema | `ToolSchemaExpansionTests.cs` |
-| 前端状态 | `channelImagesState.test.js`、`channelOrdering.test.js`、`channelTestState.test.js`、`channelTestStream.test.js`、`logTps.test.js`、`modelCatalogImportState.test.js`、`pricingOffPeak.test.js`、`visionTransferState.test.js`、`api/sseClient.test.js` |
+| 前端纯逻辑（node:test） | `modules/channels/state/channelImagesState.test.js`、`channelOrdering.test.js`、`channelTestState.test.js`、`channelTestStream.test.js`、`modules/logs/state/logTps.test.js`、`modules/model-catalog/state/modelCatalogImportState.test.js`、`modelEditorState.test.js`、`pricingOffPeak.test.js`、`modules/system-settings/state/visionTransferState.test.js`、`modules/web-search/state/webSearchState.test.js`、`shared/realtime/sseClient.test.js`、`styles/index.test.js` |
+| 前端组件/组合式（Vitest） | `app/router/guards.spec.ts`、`app/router/url.spec.ts`、`modules/auth/stores/session.spec.ts`、各模块 `state/*.spec.ts` 与 `composables/*.spec.ts`、`shared/composables/useUnsavedChanges.spec.ts`、`shared/http/client.spec.ts`、`shared/utils/*.spec.ts` |
+| 前端 E2E（Playwright，mock API） | `e2e/auth.spec.ts`、`e2e/admin-smoke.spec.ts`、`e2e/unsaved-changes.spec.ts`；mock API 契约由 `e2e/mock-api-server.test.mjs`（node:test）覆盖 |
 | 部署脚本（无自动化测试） | `scripts/deploy-ocxp-dev.sh`、`prepare_tauri_sidecar.mjs`、`update_remote_image.sh` |

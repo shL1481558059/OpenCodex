@@ -10,7 +10,7 @@
 | 版本 | 1.0 |
 | 代码基线 | `main@235da3f4` |
 | 编写日期 | 2026-08-17 |
-| 最后核对日期 | 2026-09-30 |
+| 最后核对日期 | 2026-12-05（前端重构与前端测试实测；后端测试基线未重跑） |
 | 适用端 | Web 管理台、Tauri 桌面端、管理 API |
 | 主要读者 | 产品、交互/UI、前端、后端、安全、测试、运维 |
 | 关联文档 | [02 用户与权限](./02-users-and-permissions.md)、[03 系统边界](./03-system-boundary.md)、[10 管理台](./10-admin-console.md)、[12 配置](./12-configuration.md) |
@@ -50,8 +50,8 @@ OpenCodex 同时支持服务端部署和 Tauri 桌面部署。一个全新实例
 - 用户名和密码只做“去首尾空格后非空”校验，没有长度、字符集、弱密码和泄漏密码规则；
 - 登录没有速率限制、失败锁定、验证码或风险检测；
 - Cookie 虽持久化并支持滑动续期，但没有会话版本、安全戳或服务端会话清单；密码重置后旧 Cookie 仍可能继续有效；
-- 管理台没有全局 401/403 拦截，页面内 API 遇到会话失效通常只弹出错误 Toast；
-- 没有 Vue Router，登录后无法可靠恢复原访问页面或浏览器历史；
+- 管理台已有全局 401 处理（清空会话并跳登录），但 403 仍无统一无权限视图，页面错误提示仍以 Toast 为主；
+- 已使用 Vue Router history 模式并支持深链/刷新/前进后退；登录 redirect 只接受内部路径，跨权限或失效深链仍回退仪表盘；
 - Cookie 使用 `SecurePolicy=SameAsRequest`，在 HTTP 或局域网模式下不会携带 `Secure`；
 - 缺少显式 CSRF 令牌和统一的认证安全审计；
 - 桌面设置文件由 C# 只写 `access_mode`、`bind_host`、`port`，Rust 结构仍要求 `intercept_probe_requests`；C# 保存后 Rust 再次读取时会因缺少必填字段反序列化失败并回退默认值，且 Rust 注入的 `OPENCODEX_INTERCEPT_PROBE_REQUESTS` 在 .NET 代码中没有消费者。
@@ -149,30 +149,28 @@ OpenCodex 同时支持服务端部署和 Tauri 桌面部署。一个全新实例
 
 ### 4.1 当前前端启动状态机
 
-`App.vue` 挂载后执行 `initApp()`：
+`frontend/src/main.ts` 调用 `app/bootstrap.ts` 完成装配；首个路由守卫 `await session.init()` 读取 `/setup/status`（必要时再读 `/session`）并按结果分流：
 
 ```mermaid
 flowchart TD
-    A["打开 /admin/"] --> B["loadingSession=true"]
-    B --> C["GET /setup/status"]
-    C -->|请求失败| D["初始化失败卡片"]
+    A["打开 /admin/"] --> B["路由守卫 session.init(): GET /setup/status"]
+    B -->|请求失败| D["跳转 /init-error 错误卡片"]
     D -->|点击重试| B
-    C -->|setup_required=true| E["显示 Setup.vue"]
-    C -->|setup_required=false| F["GET /session"]
-    F -->|authenticated=false| G["显示 Login.vue"]
-    F -->|authenticated=true| H["显示管理台，默认仪表盘"]
+    B -->|setup_required=true| E["跳转 /setup（SetupView.vue）"]
+    B -->|setup_required=false| F["GET /session"]
+    F -->|authenticated=false| G["跳转 /login?redirect=（LoginView.vue）"]
+    F -->|authenticated=true| H["进入管理台路由，/ 重定向仪表盘"]
     F -->|请求失败| D
 ```
 
 ### 4.2 当前实现事实
 
-- 初始 `activeTab` 固定为 `dashboard`。
-- 初始化状态请求完成前显示“正在加载管理台”的 `el-empty`。
-- 任一启动请求抛错时显示“初始化失败”卡片、错误文本和“重试”按钮。
+- 根路径 `/` 重定向到 `dashboard` 路由；`session.init()` 完成前 `App.vue` 显示“正在加载管理台”的 `el-empty`。
+- 任一启动请求抛错时跳转 `/init-error`，由 `InitErrorView.vue` 展示错误文本和“重试”按钮。
 - 当 `setup_required=true` 时不继续请求 `/session`。
-- 当 `setup_required=false` 且 `/session` 返回未认证时显示登录页。
-- 当前没有 Vue Router；URL 不表示当前页面，刷新后始终回到启动状态机并最终进入仪表盘。
-- 当前 API helper 未配置显式 `credentials`；同源 fetch 默认发送 `same-origin` Cookie，开发代理也维持同源 `/admin/*` 请求。
+- 当 `setup_required=false` 且 `/session` 返回未认证时跳转登录页并携带 `redirect`。
+- 已使用 Vue Router history 模式（base `/admin/`）：URL 表达当前页面，刷新、深链和前进/后退均可用；未登录访问受保护路由会先记录安全的内部 `redirect`。
+- `shared/http/client.ts` 未配置显式 `credentials`；同源 fetch 默认发送 `same-origin` Cookie，开发代理也维持同源 `/admin/*` 请求。
 
 ### 4.3 产品化页面状态
 
@@ -228,7 +226,7 @@ setup_required = (用户表中没有任何用户) AND (未配置环境变量超�
 
 ### 6.1 页面结构
 
-当前 `Setup.vue` 使用居中的卡片：
+当前 `modules/auth/views/SetupView.vue` 使用居中的卡片：
 
 1. 标题：`OpenCodex 初始化`；
 2. 说明：`创建超级管理员并设置本机服务`；
@@ -285,7 +283,7 @@ setup_required = (用户表中没有任何用户) AND (未配置环境变量超�
 
 ```mermaid
 sequenceDiagram
-    participant UI as Setup.vue
+    participant UI as SetupView.vue
     participant API as SetupController
     participant Store as DesktopSystemSettingsStore
     participant Auth as AuthService
@@ -392,7 +390,7 @@ sequenceDiagram
 - 前端清空密码。
 - `needsSetup=false`。
 - 直接用响应中的 `session` 设置认证用户。
-- `activeTab` 设为 `dashboard`。
+- 跳转到 `dashboard` 路由。
 - 管理台不额外调用一次 `/login`。
 - 若 `model_catalog_sync.status=completed`，显示同步模型数；若为 `failed`，提示初始化已完成但模型目录同步失败，可稍后重试。
 
@@ -425,7 +423,7 @@ sequenceDiagram
 
 ### 9.1 登录页面
 
-当前 `Login.vue` 包含：
+当前 `modules/auth/views/LoginView.vue` 包含：
 
 - 标题：`OpenCodex 管理台`；
 - 说明：`请输入用户名和密码`；
@@ -471,7 +469,7 @@ flowchart TD
 - 环境变量超级管理员已存在时，其密码、角色和 enabled 会被每次登录强制覆盖。
 - 提交用户名为空时，后端回退到运行配置的管理员用户名；前端没有主动使用这一能力。
 - 用户不存在、已停用或密码错误统一返回 401 和相同文案，避免直接枚举具体原因。
-- 登录成功后清空前端密码并切换到仪表盘。
+- 登录成功后清空前端密码并按 `redirect` 目标跳转，无有效目标时进入仪表盘。
 - 当前没有“记住我”开关；所有成功登录均签发持久 Cookie。
 - 当前没有登录失败次数、限流、锁定时间、验证码、设备管理或异常登录通知。
 
@@ -521,7 +519,7 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    participant UI as App.vue
+    participant UI as router guard
     participant API as GET /session
     participant Ticket as Cookie Ticket
     participant DB as User Repository
@@ -594,11 +592,11 @@ sequenceDiagram
 1. 前端 `POST /logout`，body 为 `{}`；
 2. 后端清空 `HttpContext.User` 并执行 Cookie SignOut；
 3. 返回 `authenticated=false,user=null`；
-4. 前端设置 `authenticated=false`、`currentUser=null`、`activeTab=dashboard`。
+4. 前端 session store 清空 `authenticated`/`user`，并由外壳 `router.replace` 跳转登录页。
 
 ### 11.3 当前退出限制
 
-- 前端未用 `try/finally` 确保本地状态清理；若 `/logout` 网络失败，用户仍停留在已登录 UI。
+- `session.logout()` 已用 `try/finally` 清理本地状态并在失败时仍跳登录；若 `/logout` 未到达服务端，旧 Cookie 可能仍有效，刷新页面后可能重新进入管理台。
 - 没有“退出所有设备”能力。
 - 没有服务端会话列表，因此不能逐设备撤销。
 - 没有显式清理各异步页面组件中尚存的敏感草稿；组件卸载通常会销毁内存，但没有统一契约。
@@ -617,24 +615,25 @@ sequenceDiagram
 
 ## 12. 401、403、网络错误与会话恢复
 
-### 12.1 当前 API helper
+### 12.1 当前 HTTP 客户端
 
-`App.vue` 的 `api(url, options)`：
+`frontend/src/shared/http/client.ts` 的 `request(path, options)`：
 
-- 自动给请求增加 `Content-Type: application/json`，调用方可覆盖；
-- 开发模式给 URL 加 Vite base 前缀；
+- 默认 `Content-Type: application/json`，普通对象 `body` 自动 JSON 序列化，`query` 选项统一编码；
+- 开发模式给 URL 加 Vite base 前缀，生产同源直连；
 - 按 Content-Type 解析 JSON 或文本；
-- 非 2xx 时从 `ErrorMsg`、嵌套 error 或 statusText 提取 message 并抛 `Error`；
+- 非 2xx 时从 `ErrorMsg`、嵌套 error 或 statusText 提取 message，并抛结构化 `HttpError`（`status`、`code`、`url`、`payload`）；
+- 401 触发 `setUnauthorizedHandler` 注册的全局处理器；
 - 对 `ApiOpResult` 成功包裹返回 `Data`。
 
 ### 12.2 当前限制
 
-- 抛出的 `Error` 不保留 HTTP status、request ID、错误码或 response headers。
-- 业务组件只能显示 `error.message`，无法可靠区分 401、403、409、429和网络故障。
-- 没有全局 401处理；组件内请求 401通常 Toast“admin authentication required”，应用外壳仍显示已登录。
+- `HttpError` 已保留 HTTP status、业务错误码和原始 payload，但仍不解析 request ID、`Retry-After` 或 response headers。
+- `HttpError` 可区分 401、403 与网络故障，但多数业务组件仍只显示 `error.message`，没有按 409/429/5xx 分支处理。
+- 全局 401 已由 `bootstrap.ts` 注册的处理器统一清会话并跳登录；并发 401 的提示去重暂无专项测试。
 - 没有统一 403页或无权限视图。
-- 登录成功后始终进入 dashboard，没有原页面恢复。
-- 页面没有路由，无法保存可验证的原始目标 URL。
+- 登录成功后按 `?redirect=` 恢复原目标路由，无有效目标时进入仪表盘。
+- 未登录跳转时用 `normalizeInternalPath` 校验并保存原始目标 URL；外部或非法路径回退仪表盘。
 
 ### 12.3 产品化错误语义
 
@@ -1135,8 +1134,8 @@ sequenceDiagram
 6. 默认 session secret 为公开占位值。
 7. 密码重置不撤销既有 Cookie。
 8. 没有服务端活动会话列表、单设备撤销或退出所有设备。
-9. 前端没有全局401/403处理，API helper不保留 HTTP status。
-10. 没有 Vue Router，登录后无法稳定恢复深链。
+9. 全局 401 已统一处理且 `HttpError` 保留 status；403 仍无统一无权限页，页面错误提示仍以 Toast 为主。
+10. 深链与登录 redirect 已可用；并发 401 只提示一次、角色变化后当前路由立即重新校验等细节仍无专项测试。
 11. 没有显式 CSRF token。
 12. C# 桌面设置不写 `intercept_probe_requests`，Rust 结构却要求该字段；C# 重写文件后 Rust 读取会因缺少必填字段失败，并回退默认设置。
 13. Rust 注入的 `OPENCODEX_INTERCEPT_PROBE_REQUESTS` 在 .NET 代码中没有消费者；运行时开关实际来自 `ProxySettings` 表。
@@ -1170,20 +1169,24 @@ sequenceDiagram
 
 ### 18.1 前端源码
 
-- `frontend/src/App.vue`
-  - 启动状态机、setup/session 分流、全局 API helper、登录/setup完成处理、退出。
-- `frontend/src/Setup.vue`
+- `frontend/src/main.ts`、`frontend/src/app/bootstrap.ts`
+  - 应用装配、全局 401 处理器注册与挂载；启动分流由 `app/router/guards.ts` 的守卫驱动。
+- `frontend/src/app/router/guards.ts`、`frontend/src/modules/auth/stores/session.ts`
+  - setup/session 分流、未登录 redirect、超管页面拦截和会话状态唯一事实来源。
+- `frontend/src/shared/http/client.ts`
+  - 统一 HTTP 客户端、`HttpError` 与 401 全局处理器。
+- `frontend/src/modules/auth/views/SetupView.vue`
   - 初始化字段、LAN警告、端口边界、setup提交、Tauri重启。
-- `frontend/src/Login.vue`
-  - form-urlencoded 登录、loading、密码清空、错误 Toast。
-- `frontend/src/SystemSettings.vue`
+- `frontend/src/modules/auth/views/LoginView.vue`
+  - form-urlencoded 登录、loading、密码清空、错误 Toast、redirect 回跳。
+- `frontend/src/modules/system-settings/views/SystemSettingsView.vue`
   - 初始化后同类监听设置、保存和Tauri重启。
-- `frontend/src/tauriBackend.js`
+- `frontend/src/shared/platform/tauriBackend.ts`
   - Tauri runtime检测和 `restart_backend` 调用。
-- `frontend/src/style.css`
+- `frontend/src/styles/`
   - 登录卡片、移动 safe-area、44px触控和表单响应式规则。
 - `frontend/vite.config.js`
-  - `/admin/` base、开发代理和认证路径转发。
+  - `/admin/` base、开发代理（按 `Accept` 区分文档导航与 API）和认证路径转发。
 
 ### 18.2 后端源码
 
@@ -1258,6 +1261,6 @@ sequenceDiagram
 - 每条 MUST/SHOULD 均包含可执行验收标准。
 - 已覆盖启动分流、首次初始化、字段、原子性、登录、Cookie、Data Protection、撤销、退出和Tauri重启。
 - 已明确区分当前实现事实、产品化要求、已知限制和TBD。
-- 已记录前端缺少全局 401/403、无 Router、密码重置不撤销 Cookie、鉴权缓存迁移和桌面设置跨语言字段不一致。
+- 已记录 403 无统一无权限视图、并发 401 去重无专项测试、密码重置不撤销 Cookie、鉴权缓存迁移和桌面设置跨语言字段不一致。
 - 已包含桌面/移动规则、加载/错误状态和可访问性要求。
 - 已链接 [02 用户与权限](./02-users-and-permissions.md) 与 [10 管理台](./10-admin-console.md)。

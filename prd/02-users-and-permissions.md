@@ -10,7 +10,7 @@
 | 版本 | 1.0 |
 | 代码基线 | `main@235da3f4` |
 | 编写日期 | 2026-08-17 |
-| 最后核对日期 | 2026-09-30 |
+| 最后核对日期 | 2026-12-05（前端重构与前端测试实测；后端测试基线未重跑） |
 | 适用端 | OpenCodex Web 管理台、Tauri 桌面管理台、`/v1/*` 代理接口 |
 | 主要读者 | 产品、交互/UI、前端、后端、安全、测试、运维 |
 | 关联文档 | [05 初始化与认证](./05-initialization-and-auth.md)、[10 管理台体验](./10-admin-console.md) |
@@ -888,7 +888,7 @@ flowchart TD
 4. 用户/密码缺少产品级前端校验和密码策略。
 5. 环境变量超级管理员删除保护不完整。
 6. 未统一保证“至少一个启用超级管理员”。
-7. 当前会话过期主要表现为单次请求 Toast，前端没有全局 401 跳转。
+7. 全局 401 已由 `shared/http/client.ts` 的处理器清会话并跳登录；403 仍以页面 Toast 为主，没有统一无权限视图，并发 401 的提示去重也没有专项测试。
 8. 删除用户不删除历史日志；日志保留、匿名化与内容块的正式策略仍缺产品契约。
 9. 用户敏感操作缺少完整审计和重新认证。
 10. 管理台 Cookie 没有会话版本或安全戳；若用户停用期间没有任何请求，重新启用后旧 Cookie 仍可再次通过 `SessionService.RequireUser`，与 REQ-USR-014 冲突。
@@ -914,11 +914,12 @@ flowchart TD
 
 ### 14.1 前端源码
 
-- `frontend/src/App.vue`：角色菜单、当前用户、退出、普通用户页面限制。
-- `frontend/src/Users.vue`：用户列表、创建、启停、重置密码、删除及移动卡片。
-- `frontend/src/AccessKeys.vue`：访问 Key列表、明文复制、导入导出、归属用户选择。
-- `frontend/src/Login.vue`：管理台用户名密码登录。
-- `frontend/src/style.css`：管理台通用移动端、弹窗和工具栏规则。
+- `frontend/src/app/layouts/AdminLayout.vue`：角色菜单（由 route meta 派生）、当前用户、主题和退出。
+- `frontend/src/modules/users/views/UsersView.vue`：用户列表、创建、启停、重置密码、删除及移动卡片。
+- `frontend/src/modules/access-keys/views/AccessKeysView.vue`：访问 Key列表、明文复制、导入导出、归属用户选择。
+- `frontend/src/modules/auth/stores/session.ts`：登录态与角色的唯一事实来源，退出与 401 清理。
+- `frontend/src/modules/auth/views/LoginView.vue`：管理台用户名密码登录。
+- `frontend/src/styles/`：管理台通用移动端、弹窗和工具栏规则。
 
 ### 14.2 后端源码
 

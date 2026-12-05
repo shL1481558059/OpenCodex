@@ -2,7 +2,7 @@
 
 > 需求前缀：`REQ-RSK`  
 > 代码基线：`main@235da3f4`  
-> 最后核对日期：2026-09-30  
+> 最后核对日期：2026-12-05（前端重构与前端测试实测；后端测试基线未重跑）  
 > 说明：本文件记录当前可由源码、测试、配置或文档冲突证明的问题，不代表所有问题均已决定修复方式
 
 ## 1. 风险等级
@@ -21,7 +21,7 @@
 | RSK-001 | P0 | 生产 Compose 使用示例弱数据库密码 | `docker-compose-pgsql.yml` | 数据泄露/篡改 |
 | RSK-002 | P0 | Redis 无认证 | Compose 配置 | 多实例状态被读取或操纵 |
 | RSK-003 | P1 | LAN 模式为明文 HTTP | Tauri 和系统设置 | Cookie、Key、管理操作被窃听 |
-| RSK-004 | P1 | 访问 Key 明文策略与 README 冲突 | `AccessApiKey.KeyPlaintext`、`ApiKeyService`、`AccessKeys.vue` 导出；仓库记录为已接受边界 | 凭证泄露和错误安全预期 |
+| RSK-004 | P1 | 访问 Key 明文策略与 README 冲突 | `AccessApiKey.KeyPlaintext`、`ApiKeyService`、`modules/access-keys/views/AccessKeysView.vue` 导出；仓库记录为已接受边界 | 凭证泄露和错误安全预期 |
 | RSK-005 | P1 | 渠道/Tavily Key明文持久化与导出 | `Channel.ApiKey`、`TavilyKey.ApiKey`、前端导出；仓库记录为已接受边界 | 上游凭证泄露 |
 | RSK-006 | P1 | 登录无统一限流/锁定 | 依赖注册与认证服务 | 密码暴力破解 |
 | RSK-007 | P1 | 管理写接口无独立 CSRF Token | Cookie 配置 | 跨站请求风险 |
@@ -29,7 +29,7 @@
 | RSK-009 | P1 | `/health` 仅浅层存活 | `SystemController` | 故障实例仍被认为健康 |
 | RSK-010 | P1 | 自动迁移无备份和回滚契约 | 启动初始化 | 发布导致数据不可恢复 |
 | RSK-011 | P1 | 日志正文无保留/配额/归档 | 内容寻址存储 | 磁盘耗尽、合规风险 |
-| RSK-012 | P1 | PR/普通 push 无 CI 门禁 | workflow 触发条件 | 缺陷直接进入主分支 |
+| RSK-012 | P1 | 后端/Rust/迁移 PR 无 CI 门禁（前端 `frontend/**` 已有 `frontend-checks.yml`） | workflow 触发条件 | 后端缺陷仍可直接进入主分支 |
 | RSK-013 | P1 | 桌面 CSP 为空且启用 DevTools | Tauri 配置 | 桌面 Web 安全面扩大 |
 | RSK-014 | P1 | 桌面正式签名/公证缺失 | 发布 workflow | 安装信任和供应链风险 |
 | RSK-015 | P2 | 管理接口授权依赖手工 Require 调用 | Controllers | 新接口容易漏鉴权 |
@@ -38,8 +38,8 @@
 | RSK-018 | P2 | OCR 降级只覆盖部分映射路径 | ImageFallback | 相似图片请求行为不一致 |
 | RSK-019 | P2 | capacity DTO 与校验语义冲突 | DTO/Validator | 配置可用性和文档不一致 |
 | RSK-020 | P2 | 上游 400/403 计入熔断并按策略参与故障转移 | `ChannelCircuitBreakerService.ShouldCountFailure` 显式包含 `BadRequest`/`Forbidden`；`ProxyFailoverPolicy` | 客户端请求问题被误判为渠道故障，连续 3 次即可开路 |
-| RSK-021 | P2 | 管理台无全局会话过期处理 | App API helper | 操作失败但用户不知需重登 |
-| RSK-022 | P2 | 无 Router/深链/页面状态持久化 | `App.vue` | 刷新和导航体验差 |
+| RSK-021 | P2 | 管理台 403 无统一无权限处理 | `shared/http/client.ts` + 各页面 | 权限拒绝仍以 Toast 为主，用户难以区分无权限与网络错误 |
+| RSK-022 | P2 | 部分页面状态未持久化、无 keep-alive；未保存保护无跨页草稿持久化 | `app/router`、`RouterView`、`modules/*/views`、`shared/composables/useUnsavedChanges.ts` | 刷新或切页后筛选、滚动和日志筛选草稿丢失；确认放弃后草稿不保留（注销前已统一确认，公共路由放行） |
 | RSK-023 | P2 | 导入缺少逐条预检和冲突预览 | 前端导入逻辑 | 部分失败和覆盖不可预测 |
 | RSK-024 | P2 | 模型目录同步为超管触发的出站请求，允许内网/回环地址 | `ModelCatalogSyncService` + `ModelCatalogSyncClient` | SSRF 面收敛于 superadmin-only，但无独立鉴权或 IP 白名单 |
 | RSK-025 | P2 | 覆盖模式改写已存在模型不可撤销 | `ModelCatalogService.ImportModelCatalog` | 本地对同名模型的名称、匹配规则、能力、价格与 source 被远端取代；对话框提供「先导出当前目录」作为唯一兜底 |
@@ -48,7 +48,7 @@
 | RSK-025 | P2 | 文档配置与当前源码漂移 | README/DEPLOYMENT | 部署错误 |
 | RSK-026 | P2 | 部署脚本无 readiness/冒烟/自动回滚 | update scripts | 部署失败仍显示完成 |
 | RSK-027 | P2 | 可变镜像和工具链版本 | Docker/CI/Rust | 构建不可复现 |
-| RSK-028 | P2 | 前端测试未接入 npm/CI | package.json/workflow | UI 回归难发现 |
+| RSK-028 | P2 | 前端质量门禁仍缺错误采集/视觉回归/真实后端 E2E/a11y 自动化 | `frontend-checks.yml`、`frontend/package.json` | UI 回归与真实链路问题难发现 |
 | RSK-029 | P2 | 缺少性能、SLA、RPO/RTO 基线 | 当前文档与代码 | 无法判断生产适用性 |
 | RSK-030 | P3 | 模型“删除”实际为停用 | 前端/服务语义 | 用户理解错误 |
 | RSK-031 | P1 | `ContentAddressedLogs` 的 Up/Down 都会丢失已有日志正文 | SQLite/PostgreSQL migration | 升级或回退造成不可恢复的数据损失 |
@@ -118,7 +118,7 @@
 - 未发现账户锁定或失败审计；
 - 写接口没有独立 CSRF Token；
 - LAN HTTP 下 Secure 属性不会生效；
-- 前端无全局 401 跳转。
+- 前端已有全局 401 跳转；403 仍无统一无权限视图。
 
 `REQ-RSK-005`（MUST）：正式多人或网络部署应增加登录速率限制、失败审计和 CSRF 防护，并定义会话撤销机制。
 
@@ -296,7 +296,7 @@
 
 dev 链路已由 CI 接管：`deploy-dev.yml` 在 push `main` 时构建并推送不可变 `dev-<commit>` 镜像（GHCR），再由 `scripts/deploy-ocxp-dev.sh` 远端重建容器并轮询健康状态；生产/主环境仍由 `update_remote_image.sh`/`update_remote_image_dev.sh` 在操作者本地工作站执行 buildx、推送可变标签并立即远程部署，缺少统一产物哈希、来源证明和发布记录。
 
-与此同时，CI 只执行后端测试与前端 build；未发现真实 PostgreSQL 迁移矩阵、真实 Redis/多实例共享状态、数据库备份恢复或迁移失败恢复测试。当前发布成功不能证明生产依赖和数据恢复路径可用。
+与此同时，前端 `frontend/**` 变更已有 lint/typecheck/test/build/E2E 门禁；后端测试仅由 `deploy-dev.yml` 在 push `main` 时执行，普通 PR 没有后端门禁。未发现真实 PostgreSQL 迁移矩阵、真实 Redis/多实例共享状态、数据库备份恢复或迁移失败恢复测试；当前发布成功不能证明生产依赖和数据恢复路径可用。
 
 - `REQ-RSK-015`（MUST）：服务端镜像必须由受控 CI 从干净提交构建、扫描、记录 digest/provenance 后发布；
 - `REQ-RSK-016`（MUST）：正式发布必须通过真实 PostgreSQL、Redis、多实例和迁移备份恢复集成测试。
@@ -305,17 +305,15 @@ dev 链路已由 CI 接管：`deploy-dev.yml` 在 push `main` 时构建并推送
 
 ### 7.1 会话失效
 
-API helper 对 401 只抛错误，未统一清除会话并跳登录。用户可能连续看到 Toast 而不知道重新登录。
+全局 401 已由 `shared/http/client.ts` 的处理器统一清空 session 并带 redirect 跳登录；剩余风险是并发 401 的提示去重没有专项测试，403 也没有统一无权限视图，页面错误仍以 Toast 为主。
 
-### 7.2 页面无 URL 状态
+### 7.2 页面状态持久化不完整
 
-使用 `activeTab` 而非 Router：
+已使用 Vue Router history 模式，深链、刷新和前进/后退可用；仪表盘（时间范围）、请求日志（筛选/页码/pageSize）和模型目录（provider/query/enabled/page/pageSize）已把非敏感视图状态写入 URL，但：
 
-- 无深链；
-- 刷新回仪表盘；
-- 浏览器前进/后退无效；
-- 页面切换销毁筛选和草稿；
-- 无未保存变更确认。
+- 其余页面的筛选、列设置和自动刷新档位未持久化；
+- `RouterView` 未启用 keep-alive，切页销毁组件并重新请求；
+- 未保存变更保护已覆盖六个模块（路由离开 + `beforeunload`，编辑弹窗/抽屉关闭统一确认；`meta.public` 目标放行，注销前统一确认），但没有跨页草稿持久化，日志筛选草稿不纳入保护。
 
 ### 7.3 表单校验不一致
 
@@ -406,15 +404,15 @@ API helper 对 401 只抛错误，未统一清除会话并跳登录。用户可�
 |---|---|
 | 默认凭据 | `docker-compose-pgsql.yml` |
 | Cookie/CSRF | `OpenCodexServiceCollectionExtensions.cs` |
-| Key 明文 | `AccessApiKey.cs`、`ApiKeyService.cs`、`AccessKeys.vue` |
+| Key 明文 | `AccessApiKey.cs`、`ApiKeyService.cs`、`modules/access-keys/views/AccessKeysView.vue` |
 | LAN | `DesktopSystemSettingsStore.cs`、`src-tauri/src/lib.rs` |
 | Images | `ImagesController.cs`、服务注册、Images 测试 |
 | 健康检查 | `SystemController.cs` |
 | 自动迁移 | `OpenCodexDatabaseInitializer.cs` |
 | 破坏性日志迁移 | SQLite/PostgreSQL `ContentAddressedLogs` migrations |
 | 日志存储 | `LogContentCodec.cs`、`LogContentStore.cs` |
-| CI/发布 | `.github/workflows/deploy-dev.yml`、`.github/workflows/desktop-release.yml`、`scripts/deploy-ocxp-dev.sh`、`update_remote_image.sh`、`update_remote_image_dev.sh` |
-| 集成测试缺口 | 测试项目、`frontend/package.json`、发布 workflow |
+| CI/发布 | `.github/workflows/deploy-dev.yml`、`.github/workflows/desktop-release.yml`、`.github/workflows/frontend-checks.yml`、`scripts/deploy-ocxp-dev.sh`、`update_remote_image.sh`、`update_remote_image_dev.sh` |
+| 集成测试缺口 | 后端测试项目、`frontend/package.json`、`frontend-checks.yml`、发布 workflow |
 | Tauri 安全 | `src-tauri/tauri.conf.json`、`Cargo.toml` |
 | 协议内部标记 | `ProtocolConverter.cs`、`ProtocolConverter.Requests.cs`、`ProtocolConverter.ToolSchemaSanitizer.cs` |
 | 熔断与容量 | `ChannelCircuitBreakerService.cs`、`ChannelCapacityService.cs` |

@@ -1,0 +1,95 @@
+/*
+ * 弹窗与抽屉（overlays）：Element Plus dialog / drawer / message-box / popover / descriptions 的共享样式。
+ * 影响所有模块的弹层，修改前确认各页面抽屉与弹窗。
+ */
+
+.el-drawer__body {
+  padding-bottom: 88px;
+}
+
+.el-drawer__footer {
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.drawer-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .el-overlay-dialog {
+    box-sizing: border-box;
+    padding: 12px;
+  }
+
+  .el-dialog {
+    display: flex;
+    flex-direction: column;
+    width: auto;
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+    margin: 0 auto !important;
+    overflow: hidden;
+  }
+
+  .el-dialog.is-fullscreen {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0 !important;
+    border-radius: 0;
+  }
+
+  .el-overlay-dialog:has(.el-dialog.is-fullscreen) {
+    padding: 0;
+  }
+
+  .el-dialog__header,
+  .el-dialog__footer {
+    flex: 0 0 auto;
+  }
+
+  .el-dialog__body {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .el-dialog__footer,
+  .el-drawer__footer {
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+
+  .el-drawer {
+    max-width: 100vw;
+  }
+
+  .el-drawer__body {
+    min-width: 0;
+    overscroll-behavior: contain;
+  }
+
+  .el-message-box,
+  .el-popover.el-popper {
+    max-width: calc(100vw - 24px);
+  }
+
+  .el-descriptions__content,
+  .el-descriptions__label {
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 600px) {
+  .el-dialog {
+    max-height: calc(100dvh - 16px);
+  }
+
+  .el-overlay-dialog {
+    padding: 8px;
+  }
+}

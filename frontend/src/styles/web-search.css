@@ -1,0 +1,28 @@
+/*
+ * Web Search 模块（web-search）：控制行与严格模式提示。
+ * 对应 modules/web-search/views/WebSearchView.vue。
+ */
+
+.web-search-control-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.web-search-control-row > span {
+  flex: 0 0 auto;
+  font-weight: 600;
+}
+
+.web-search-control-row > .web-search-strict-hint {
+  font-weight: 400;
+  font-size: 13px;
+}
+
+@media (max-width: 900px) {
+  .web-search-control-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

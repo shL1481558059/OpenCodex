@@ -5,7 +5,9 @@
     "desktop:prepare": "node scripts/prepare_tauri_sidecar.mjs",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "check:frontend": "npm --prefix frontend run check",
+    "test:frontend": "npm --prefix frontend test"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.3"

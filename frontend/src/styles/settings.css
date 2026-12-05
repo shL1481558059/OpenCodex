@@ -1,0 +1,144 @@
+/*
+ * 系统设置（settings）：初始化卡片、设置 tabs、表单、元信息与操作区。
+ * 对应 modules/system-settings 与 auth/setup 页面。
+ */
+
+.setup-card .el-form {
+  display: grid;
+  gap: 2px;
+}
+
+.setup-alert,
+.settings-alert {
+  margin-bottom: 18px;
+}
+
+.settings-tabs {
+  min-width: 0;
+}
+
+.settings-tabs .el-tabs__header {
+  margin-bottom: 24px;
+}
+
+.settings-tabs .el-tabs__nav-wrap {
+  overflow-x: auto;
+}
+
+.settings-tabs .el-tabs__nav-wrap::after {
+  min-width: 320px;
+}
+
+.settings-tab-panel {
+  width: min(720px, 100%);
+}
+
+.settings-tab-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.settings-tab-header h3 {
+  margin: 0 0 8px;
+  color: var(--el-text-color-primary);
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+.settings-tab-header .text-muted {
+  max-width: 65ch;
+  line-height: 1.6;
+}
+
+.settings-tab-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-form {
+  width: 100%;
+}
+
+.settings-form .el-segmented {
+  max-width: 360px;
+  width: 100%;
+}
+
+.settings-form .el-input-number,
+.setup-card .el-input-number {
+  width: 100%;
+}
+
+.settings-meta {
+  margin: 8px 0 20px;
+}
+
+.settings-meta code {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
+  overflow-wrap: anywhere;
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.settings-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+  .settings-form .el-segmented {
+    width: 100%;
+  }
+
+  .settings-tabs .el-tabs__header {
+    margin-bottom: 20px;
+  }
+
+  .settings-tab-header {
+    display: block;
+    margin-bottom: 20px;
+  }
+
+  .settings-tab-actions {
+    justify-content: flex-start;
+    margin-top: 12px;
+  }
+
+  .settings-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .settings-actions .el-button {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .settings-switch-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .settings-switch-row .el-button {
+    width: 100%;
+    margin-left: 0;
+  }
+}

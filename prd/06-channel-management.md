@@ -8,7 +8,7 @@
 | 需求前缀 | `REQ-CH` |
 | 文档状态 | 基于现状反向建模，待产品评审 |
 | 基线版本 | `main@235da3f4` |
-| 最后核对日期 | 2026-09-30 |
+| 最后核对日期 | 2026-12-05（前端重构与前端测试实测；后端测试基线未重跑） |
 | 适用对象 | 产品、后端、前端、测试、运维、安全 |
 | 相关文档 | [路由与可靠性](./07-routing-and-reliability.md)、[协议转换](./08-protocol-conversion.md) |
 | 事实优先级 | 当前源码与迁移 > 自动化测试 > 当前运行配置 > 说明性文档 |
@@ -265,7 +265,8 @@
 4. 诊断响应中的请求头、API Key、Cookie、密码等键会被脱敏为 `...`。
 5. 失败响应会在 `channel_test.completed.upstream_response` 中携带上游原始错误体；前端 `formatChannelTestResult` 优先展示上游原始错误消息，而不是客户端 502 脱敏文案。
 6. 请求日志列表在 `request_type=diagnostic` 时，把 API Key 列显示为“连接测试”。
-7. `frontend/src/api/channels.js` 仍导出 `probeModels`、`probeStream`，分别指向 `/channels/{id}/probe-models`、`/channels/{id}/probe-stream`；当前前端没有调用这两个函数，后端也没有对应控制器 Action。
+7. 重构后渠道 API 模块为 `frontend/src/modules/channels/api/channels.ts`；旧 `probeModels`/`probeStream` 导出已删除，后端也没有 `/channels/{id}/probe-models`、`/channels/{id}/probe-stream` 控制器 Action。
+8. 管理台自定义 SSE 解析（`channelTestStream`）同时接受 LF/CRLF/CR 行结束符；跨 chunk 时保留末尾未决 CR，避免伪空行把 `event:` 与 `data:` 错误切开导致事件名丢失（`channel_test.error` 曾被 finalize 成 success）。`channelTestStream.test.js` 有对应回归用例，覆盖跨块事件名与错误终态。
 
 #### 健康重置
 
@@ -730,8 +731,8 @@ sequenceDiagram
 
 **验收标准：**
 
-1. 管理台调用 `/discover-models` 与 `/test-channel/stream`（`frontend/src/api/channels.js`、`frontend/src/channelTestStream.js`）；后端 `ChannelDiagnosticsController` 同时注册这两条路径与等价别名 `/channels/discover-models`、`/channels/test/stream`。
-2. `probe-models/probe-stream` 在 `frontend/src/api/channels.js` 只有函数定义、无调用方，后端也没有对应 Action，不得作为已实现能力展示。
+1. 管理台调用 `/discover-models` 与 `/test-channel/stream`（`frontend/src/modules/channels/api/channels.ts`、`frontend/src/modules/channels/state/channelTestStream.js`）；后端 `ChannelDiagnosticsController` 同时注册这两条路径与等价别名 `/channels/discover-models`、`/channels/test/stream`。
+2. `probe-models/probe-stream` 在前端没有导出或调用方，后端也没有对应 Action，不得作为已实现能力展示。
 3. 新增端点或别名必须同时更新前端调用方与路由测试。
 
 ### REQ-CH-024 连接测试错误可诊断性（MUST）
@@ -801,7 +802,7 @@ sequenceDiagram
 9. 导入不是显式事务业务操作，逐项仓储保存可能造成大量数据库往返。
 10. 没有乐观锁或 ETag，并发更新可能后写覆盖先写。
 11. `GET /channels` 的排序与实际路由顺序不同，容易造成产品认知偏差。
-12. `frontend/src/api/channels.js` 中的 `probeModels`、`probeStream` 没有调用方，后端也没有 `probe-models/probe-stream` Action。
+12. 重构后 `frontend/src/modules/channels/api/channels.ts` 不再导出 `probeModels`/`probeStream`；后端也没有 `probe-models/probe-stream` Action。
 13. `ChannelModelInfo.match_patterns` 目前不参与核心路由候选匹配，只在模型目录、能力判断、图片支持和定价场景消费。
 14. 连接测试日志内容存储当前保留上游 API Key 与敏感 header 原文；`ChannelDiagnosticsLogTests.TestChannelStreamWritesCompleteRequestLogContent` 明确断言该行为。
 
@@ -844,8 +845,8 @@ sequenceDiagram
 | 思考历史 | `ProtocolConverter.Requests`、`ChannelCompatRequestRewriter` | `ProtocolStructuralCompatibilityTests` |
 | 多 Agent v2 Compat | `MultiAgentV2Policy`、`ConfigValidator.ValidateCompatFields` | `ConfigValidatorCompatTests`、`ProxyEndpointServiceTests` |
 | 模型发现/连接测试 | `ChannelDiagnosticsController`、`ChannelDiagnosticsService` | `ChannelDiagnosticsLogTests`、`ChannelDiagnosticsGuardTests`、`ProxyCompatibilityTests.ListModelsAsync_NormalizesArrayRootResponses` |
-| 连接测试错误展示 | `frontend/src/channelTestState.js` | `channelTestState.test.js` |
-| 连接测试 Key 展示 | `frontend/src/Logs.vue.formatApiKeyName` | 现有前端测试未覆盖；需补日志列表用例 |
+| 连接测试错误展示 | `frontend/src/modules/channels/state/channelTestState.js` | `modules/channels/state/channelTestState.test.js` |
+| 连接测试 Key 展示 | `frontend/src/modules/logs/state/logFormat.ts`（`formatApiKeyName`） | `logFormat.spec.ts`（Vitest 覆盖） |
 | 渠道模型信息/匹配键 | `ModelCatalogController`、`ModelCatalogService.ListChannelModelInfos`、`UpsertChannelModelInfo` | `ModelCatalogServiceTests` |
 | 路由缓存 | `ProxyRouteService.ReadExpandedChannelValuesAsync`、`ChannelService.InvalidateRouteCache` | `RouteTests`、服务层间接覆盖 |
 | 数据模型 | `Channel.cs`、`ChannelModelMapping.cs`、`ChannelModelInfo.cs` | EF 迁移与集成测试 |
