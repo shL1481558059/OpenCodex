@@ -8,7 +8,7 @@
 | 需求前缀 | `REQ-MA` |
 | 文档状态 | 基于现状反向建模，待产品评审 |
 | 基线版本 | 当前源码，含客户端协同模式与 legacy 模式 |
-| 最后核对日期 | 2026-09-30 |
+| 最后核对日期 | 2026-12-05（前端源码路径按重构后模块核对） |
 | 适用对象 | 产品、后端、测试、SDK/客户端、SRE |
 | 相关文档 | [协议转换](./08-protocol-conversion.md)、[路由与可靠性](./07-routing-and-reliability.md)、[配置](./12-configuration.md)、[测试与验收](./16-testing-and-acceptance.md)、[已知限制与风险](./17-known-limitations-and-risks.md) |
 | 事实优先级 | 当前源码与快照模型 > 自动化测试 > 当前运行配置 > 说明性文档 |
@@ -998,7 +998,7 @@ HTTP 服务端运行器路径把最终值写入 `X-OpenCodex-Multi-Agent-Session
 
 | 能力 | 源码锚点 | 现有测试锚点 |
 |---|---|---|
-| 能力开关 | `ModelCatalogService.SimulatesMultiAgent`、`IModelCatalogService`、`ModelCatalog.vue` | `ModelCatalogServiceTests.SimulatesMultiAgentRequiresEnabledMatchingModelAndExplicitCapability`、`SimulatesMultiAgentUsesExactBeforeBroaderPrefixMatching` |
+| 能力开关 | `ModelCatalogService.SimulatesMultiAgent`、`IModelCatalogService`、`frontend/src/modules/model-catalog/views/ModelCatalogView.vue` | `ModelCatalogServiceTests.SimulatesMultiAgentRequiresEnabledMatchingModelAndExplicitCapability`、`SimulatesMultiAgentUsesExactBeforeBroaderPrefixMatching` |
 | HTTP 入口分流 | `ProxyService.ProxyAsync`、`ProxyController.Responses`、`ProxyController.ResponsesWebSocket` | `ProxyControllerTests.Responses_ModelWithoutSimulationUsesOriginalProxyWithoutRuntimeServices` |
 | HTTP 运行器 | `MultiAgentResponseService.Responses` | `MultiAgentResponseServiceTests` |
 | WebSocket 运行器 | `MultiAgentResponseService.ResponsesWebSocket` | `MultiAgentWebSocketTests` |

@@ -10,7 +10,8 @@
 | 版本 | 1.0 |
 | 代码基线 | `main@235da3f4` |
 | 编写日期 | 2026-08-17 |
-| 最后核对日期 | 2026-09-30 |
+| 最后核对日期 | 2026-12-05（前端重构事实与前端测试实测；后端测试基线未重跑） |
+| 前端重构基线 | 2026-12-05：Vue Router（history，base `/admin/`）+ Pinia + TanStack Vue Query + 按业务域模块化；测试基线见 §23.3 |
 | 适用端 | Web 管理台、Docker 部署管理台、Tauri 桌面管理台、移动浏览器 |
 | 主要读者 | 产品、交互/UI、前端、后端、测试、可访问性、安全、运维 |
 | 关联文档 | [02 用户与权限](./02-users-and-permissions.md)、[05 初始化与认证](./05-initialization-and-auth.md)、[06 渠道管理](./06-channel-management.md)、[11 可观测性与计费](./11-observability-and-billing.md)、[12 配置](./12-configuration.md) |
@@ -43,7 +44,7 @@ OpenCodex 管理台不是单纯的配置表单，而是覆盖代理运维完整�
 - 配置 Web Search、模型目录、计费和系统监听；
 - 查询请求日志、SSE、请求/响应正文和关联子日志。
 
-当前前端已经提供八个主要业务页面，并实现大量桌面与移动适配。但应用外壳仍使用单个 `activeTab` 和 `v-if` 手工切页，没有 Vue Router、全局错误模型、统一会话失效处理、未保存变更保护和系统化可访问性规范。页面切换会销毁组件，筛选、分页、自动刷新和草稿通常随之丢失；浏览器 URL、前进/后退和刷新也不能表达用户当前位置。
+当前前端已提供八个主要业务页面，并实现大量桌面与移动适配。2026-12-05 完成前端整体重构：应用外壳迁入 Vue Router（history 模式，base `/admin/`），八个页面按业务域迁入 `frontend/src/modules/<domain>/{views,api,state,composables,components}`，菜单与权限由 route meta 派生，会话初始化、setup 跳转、登录 redirect 与 401 由 router guard 和 HTTP 客户端统一处理。未保存变更保护已在第二轮修复落地（共享 `useUnsavedChanges` composable + 六个模块，见 §5.5），第三轮补齐认证失效边界：公共路由（登录/初始化/错误页）直接放行，注销前通过全局脏状态注册表确认放弃草稿。仍未完成：全局错误模型（异步 chunk 失败恢复、错误边界）、系统性可访问性规范；跨页状态恢复只覆盖仪表盘、请求日志、模型目录等写入 URL 查询参数的页面，其余页面切换仍会卸载组件，筛选、自动刷新和日志筛选草稿随之丢失。
 
 本文把管理台的入口、信息架构、导航、页面结构、交互状态、响应式、可访问性、错误处理和验收标准定义为统一产品契约。各业务字段的后端语义继续以对应专题 PRD 为准。
 
@@ -91,7 +92,7 @@ OpenCodex 管理台不是单纯的配置表单，而是覆盖代理运维完整�
 - 生产构建输出到 `frontend/dist/admin`，最终由后端静态文件服务提供。
 - 后端收到精确 `/admin` 的 GET/HEAD 时，把请求路径改为 `/admin/`。
 - `/admin/` 返回 `admin/index.html`。
-- `/admin/{**path:nonfile}` fallback 到 `admin/index.html`，为未来前端深链提供静态入口能力。
+- `/admin/{**path:nonfile}` fallback 到 `admin/index.html`，为前端深链（Vue Router history 模式）提供静态入口。
 - `/admin/api/{**path}` 对常见方法显式返回 404，防止错误 API 路径被 SPA fallback 当成页面。
 - 开发环境把 `/admin/session` 等路径代理到后端根路径 `/session`；生产前端直接调用同源根管理 API。
 - HTML 设置 `lang="zh-CN"`、viewport、标题 `OpenCodex Admin`。
@@ -109,12 +110,14 @@ stateDiagram-v2
     Setup --> Console: setup成功且无需重启
     Setup --> Loading: Tauri重启并导航新地址
     Login --> Console: 登录成功
-    Console --> Login: 退出或产品化全局401
+    Console --> Login: 退出或 401 会话过期
 ```
 
-### 3.3 异步组件当前事实
+启动阶段由 `frontend/src/app/router/guards.ts` 的全局前置守卫驱动：`await session.init()` 之后依次处理初始化失败 → `/init-error`、`setup_required` → `/setup`、未认证 → `/login?redirect=`、`meta.superadminOnly` 无权限 → `/dashboard`；`app/bootstrap.ts` 注册全局 401 处理器，清空会话并带 redirect 跳转登录。
 
-`App.vue` 使用 `defineAsyncComponent` 懒加载：
+### 3.3 异步页面与 chunk 当前事实
+
+业务页面在 `frontend/src/app/router/routes.ts` 中通过动态 `import()` 懒加载（Setup、Login 也按路由懒加载）：
 
 - Dashboard；
 - Setup；
@@ -127,7 +130,7 @@ stateDiagram-v2
 - SystemSettings；
 - Logs。
 
-Vite 对部分页面和 ECharts、Element Plus、Vue进行分包。当前没有为异步页面显式配置：
+Vite 按路由动态 import 自然切分页面 chunk，并在 `frontend/vite.config.js` 的 `manualChunks` 中对 ECharts、Element Plus、图标等依赖分组；`chunkSizeWarningLimit=550` 只是构建警告阈值，不是已冻结的性能预算。当前没有为异步页面显式配置：
 
 - loading component；
 - error component；
@@ -156,31 +159,30 @@ flowchart LR
     D --> P4["用户管理\n超级管理员"]
     D --> P5["Web Search\n超级管理员"]
     D --> P6["模型信息\n超级管理员"]
-    D --> P7["系统设置\n超级管理员"]
+    D --> P7["系统设置\n普通用户仅图片识别"]
     D --> P8["请求日志"]
 ```
 
 ### 4.2 页面权限矩阵
 
-| 页面 | 当前 tab key | 未登录 | 普通用户 | 超级管理员 | 数据作用域 |
+| 页面 | 当前路由 | 未登录 | 普通用户 | 超级管理员 | 数据作用域 |
 |---|---|---:|---:|---:|---|
-| 仪表盘 | `dashboard` | 否 | 是 | 是 | 普通用户自身；超级管理员全局 |
-| 渠道配置 | `channels` | 否 | 是 | 是 | 普通用户自身；超级管理员全部 |
-| API Key管理 | `api-keys` | 否 | 是 | 是 | 普通用户自身；超级管理员全部 |
-| 用户管理 | `users` | 否 | 否 | 是 | 全部用户 |
-| Web Search | `web-search` | 否 | 否 | 是 | 全局配置 |
-| 模型信息 | `model-catalog` | 否 | 否 | 是 | 全局模型目录/计费/峰谷定价 |
-| 系统设置 | `system-settings` | 否 | 组件支持「仅图片识别」分区，但外壳仍会重定向 | 是 | 超管：监听/汇率/代理策略；图片识别按 owner |
-| 请求日志 | `logs` | 否 | 是 | 是 | 普通用户自身；超级管理员全部 |
+| 仪表盘 | `/admin/dashboard` | 否 | 是 | 是 | 普通用户自身；超级管理员全局 |
+| 渠道配置 | `/admin/channels` | 否 | 是 | 是 | 普通用户自身；超级管理员全部 |
+| API Key管理 | `/admin/api-keys` | 否 | 是 | 是 | 普通用户自身；超级管理员全部 |
+| 用户管理 | `/admin/users` | 否 | 否 | 是 | 全部用户 |
+| Web Search | `/admin/web-search` | 否 | 否 | 是 | 全局配置 |
+| 模型信息 | `/admin/model-catalog` | 否 | 否 | 是 | 全局模型目录/计费/峰谷定价 |
+| 系统设置 | `/admin/system-settings` | 否 | 是（仅「图片识别」分区；服务配置/汇率/代理策略仅超管可见） | 是 | 超管：监听/汇率/代理策略；图片识别按 owner |
+| 请求日志 | `/admin/logs` | 否 | 是 | 是 | 普通用户自身；超级管理员全部 |
 
 ### 4.3 当前权限实现
 
-- `visibleMenuItems` 根据 `currentUser.role === "superadmin"` 过滤菜单。
-- 超级管理员专属 section 同时使用 `isSuperadmin && activeTab===...`。
-- `ensureAllowedActiveTab()` 会把普通用户的超级管理员 tab重置为 dashboard。
-- `SystemSettings.vue` 组件已支持按角色显示（普通用户只见「图片识别」，超管另有「服务配置」「汇率设置」「代理策略」），但 `ensureAllowedActiveTab()` 仍把 `system-settings` 列入普通用户禁用集合，普通用户当前会被重定向回仪表盘；这是 UI 与组件能力的现存冲突（见 TBD-UI-013）。
-- 这只是前端防误入；服务端控制器仍通过 `RequireUser()`/`RequireSuperadmin()` 作最终裁决。
-- 角色变更仅在重新读取 session或下次登录后刷新外壳中的 `currentUser`；当前没有周期性 session同步。
+- 菜单由 `router.getRoutes()` 中带 `meta.menu` 的路由派生，`AdminLayout.vue` 按 `meta.menu.order` 排序并用 `meta.superadminOnly` 过滤；直接输入 URL 由路由守卫按同一 meta 拦截。
+- 超级管理员专属页为 `users`、`web-search`、`model-catalog`；`system-settings` 对所有登录用户开放，页面内部用 `session.isSuperadmin` 隐藏「服务配置」「汇率设置」「代理策略」分区，普通用户只见「图片识别」。
+- 旧 `App.vue` 的 `visibleMenuItems`、`isSuperadmin && activeTab===...` 与 `ensureAllowedActiveTab()` 已随 2026-12-05 重构删除，不再存在「组件可显示但外壳重定向」的冲突（TBD-UI-013 已按放开处理）。
+- 前端拦截只是防误入；服务端控制器仍通过 `RequireUser()`/`RequireSuperadmin()` 作最终裁决，图片识别等按 owner 收敛。
+- 角色变更仅在重新读取 session或下次登录后刷新外壳中的 `session.user`；当前没有周期性 session同步。
 
 ---
 
@@ -194,9 +196,10 @@ flowchart LR
 - 品牌 `OpenCodex Proxy`；
 - 当前用户名；
 - 角色 Tag：“超级管理员”或“普通用户”；
+- 主题切换按钮（浅色/深色/跟随系统，选择持久化到 `localStorage`，store 为 `app/stores/theme.ts`）；
 - 退出按钮。
 
-桌面顶栏深色背景，品牌字号 24px；窄屏时允许换行，用户区域和退出按钮占据下一行。
+桌面顶栏使用主题变量背景，品牌字号 24px；窄屏（≤900px）隐藏用户名/角色与按钮文字、只保留图标，头部保持单行并收紧内边距。
 
 ### 5.2 桌面侧栏
 
@@ -210,7 +213,7 @@ flowchart LR
 
 - 全局 CSS 在 `max-width:900px` 隐藏桌面侧栏并显示 44×44px菜单按钮。
 - 点击后打开从左侧进入、宽 280px 的 Element Plus Drawer。
-- 选择菜单项后切换 tab并自动关闭 Drawer。
+- 选择菜单项后调用 `router.push` 切换到对应路由，并自动关闭 Drawer。
 - Drawer使用与桌面相同的角色过滤菜单。
 
 ### 5.4 内容容器
@@ -221,40 +224,42 @@ flowchart LR
 - `table-area` 让表格占剩余高度、分页固定在底部。
 - `max-width:900px` 后改为文档流高度，允许页面整体滚动。
 
-### 5.5 当前导航限制
+### 5.5 当前导航事实与剩余限制
 
-- 当前只有一个内存变量 `activeTab`，没有 URL 路由。
-- 页面切换使用 `v-if`，组件被卸载而非缓存。
-- 返回页面时会重新请求数据，原筛选、页码、Tab、滚动、自动刷新和未提交表单通常丢失。
-- 浏览器前进/后退不切换管理台页面。
-- 复制当前 URL不能分享具体页面。
-- 刷新总是回到 dashboard，而非刷新前页面。
-- 文档标题和页面标题不随 tab改变。
+- 已使用 Vue Router history 模式，八个页面有稳定路径（见 §6.1）；深链、刷新、浏览器前进/后退均可表达当前页面。
+- 菜单选中态来自 `route.path`，页面标题由 `meta.title` 在 `afterEach` 统一写入 `document.title`。
+- `RouterView` 未启用 `keep-alive`，页面切换仍卸载组件并重新请求数据；只有仪表盘、请求日志、模型目录把非敏感筛选/分页写入 URL 查询参数。
+- 滚动位置、日志列设置和自动刷新档位在切换后仍会丢失；编辑中的草稿受未保存变更保护，但确认离开后不会跨页持久化，日志筛选草稿不纳入保护。
+- 未保存变更保护已落地：`frontend/src/shared/composables/useUnsavedChanges.ts` 提供路由离开确认与 `beforeunload`，users、access-keys、web-search、model-catalog、system-settings、channels 六个模块接入；users/access-keys/web-search/model-catalog/channels 的编辑弹窗/抽屉在脏状态下关闭时统一确认「放弃未保存的修改？」。第三轮补齐认证边界：`meta.public` 目标（登录/初始化/错误页）直接放行，避免注销或 401 失效后被草稿守卫困在受保护页；`AdminLayout` 注销前先经全局注册表 `confirmDiscardAllUnsavedChanges()` 确认，取消则保持登录。残留：无跨页草稿持久化、日志筛选草稿不纳入、部分无数据场景仅单测覆盖。
+- 仍未配置路由级 loading、error 与 chunk 重试组件。
+- 复制 URL 可在同权限账号中打开同一视图；敏感值不得进入 URL（按 §6.2 执行）。
 
 ---
 
 ## 6. 页面路由与状态模型
 
-### 6.1 产品化路由建议
+### 6.1 当前路由与可持久化查询参数
 
-最终路径由产品/前端确认，但必须具备稳定一一映射，例如：
+2026-12-05 重构后路由已落地：Vue Router history 模式，base `/admin/`，定义在 `frontend/src/app/router/routes.ts`，八个页面与路径稳定一一映射：
 
-| 页面 | 建议路径 | 可持久化查询参数示例 |
+| 页面 | 当前路径 | 已可持久化的查询参数示例 |
 |---|---|---|
-| 仪表盘 | `/admin/dashboard` | `range`、`start`、`end` |
-| 渠道 | `/admin/channels` | `view`、`group`、`owner` |
-| API Key | `/admin/api-keys` | 非敏感筛选，不得包含完整Key |
-| 用户 | `/admin/users` | 状态/角色筛选 |
-| Web Search | `/admin/web-search` | 不在URL放置Key |
-| 模型信息 | `/admin/models` | `provider`、`query`、`enabled`、`page` |
-| 系统设置 | `/admin/system-settings` | 无敏感参数 |
-| 请求日志 | `/admin/logs` | 时间、模型、渠道、状态、request_id、page等 |
+| 仪表盘 | `/admin/dashboard` | `range`、`start`、`end`（已实现） |
+| 渠道 | `/admin/channels` | `view`、`group`、`owner`（待实现） |
+| API Key | `/admin/api-keys` | 非敏感筛选，不得包含完整Key（待实现） |
+| 用户 | `/admin/users` | 状态/角色筛选（待实现） |
+| Web Search | `/admin/web-search` | 不在URL放置Key（待实现） |
+| 模型信息 | `/admin/model-catalog` | `provider`、`query`、`enabled`、`page`、`pageSize`（已实现） |
+| 系统设置 | `/admin/system-settings` | 无敏感参数（待实现） |
+| 请求日志 | `/admin/logs` | `page`、`size`、`range` 与时间/模型/渠道/状态/request_id 等筛选字段（已实现） |
+
+已写入 URL 的页面在刷新、前进/后退与复制链接时恢复同一视图状态；其余页面的筛选、分页和 Tab 仍在组件内，刷新后丢失。
 
 ### 6.2 状态分类
 
 | 状态类型 | 是否进URL | 是否可本地持久化 | 页面切换是否保留 | 示例 |
 |---|---:|---:|---:|---|
-| 导航与非敏感筛选 | 是 | 可选 | 是 | tab、provider、日志状态、page |
+| 导航与非敏感筛选 | 是 | 可选 | 是 | 页面、provider、日志状态、page |
 | UI偏好 | 否 | 是 | 是 | 侧栏折叠、日志列顺序、page size |
 | 服务端数据缓存 | 否 | 内存短期 | 可按策略 | 列表、统计、选项 |
 | 普通表单草稿 | 否 | 可选且需版本化 | 离开前保护 | 渠道非敏感字段、模型描述 |
@@ -273,14 +278,15 @@ flowchart LR
 
 ## 7. 全局 API、错误和会话体验
 
-### 7.1 当前 API helper行为
+### 7.1 当前 HTTP 客户端行为
 
-- 基于浏览器 `fetch`。
-- 默认 `Content-Type: application/json`，调用方可覆盖为 form-urlencoded。
-- JSON响应优先解析；非JSON返回文本。
-- 非2xx抛出仅带 message的 `Error`。
-- 成功的 `ApiOpResult` 自动取 `Data`。
-- 未添加超时、AbortController、统一重试、request ID提取或状态码对象。
+- 业务页面的管理 API 请求通过 `frontend/src/modules/*/api/*.ts` 调用 `frontend/src/shared/http/client.ts`，统一基于浏览器 `fetch`；SSE 走 `frontend/src/shared/realtime/sseClient.js`，渠道连接测试的 POST 流由 `modules/channels/state/channelTestStream.js` 直接读取 `response.body`（唯一的非客户端封装流式调用）。
+- 默认 `Content-Type: application/json`，调用方可覆盖为 form-urlencoded；普通对象 `body` 自动 JSON 序列化。
+- `query` 选项统一走 `buildQuery`（跳过空值、数组以逗号连接），参数不手工拼接。
+- JSON响应优先解析；非JSON返回文本；成功的 `ApiOpResult` 自动取 `Data`。
+- 非2xx抛出结构化 `HttpError`：`status`、`code`、`url`、`payload`，并提供 `isUnauthorized`/`isForbidden`/`isNetworkError`；取消抛 `AbortError` 且不包装。
+- 401 时触发 `setUnauthorizedHandler` 注册的全局处理器，清空会话并跳转登录。
+- 仍未实现：请求超时、统一重试、request ID 与 `Retry-After` 提取、页面级错误边界。
 
 ### 7.2 当前业务页面错误模式
 
@@ -289,7 +295,7 @@ flowchart LR
 - 刷新失败时有些页面保留旧数据，但不标记数据已经过期。
 - Dashboard统计、队列和错误流各自处理错误，流断开时主要改变连接文案。
 - Logs筛选提交失败会回滚筛选和列表快照，属于较完整的局部失败处理。
-- API helper不保留 status，页面不能可靠区分401/403/409/429/5xx。
+- `HttpError` 已保留 status/code，但多数页面仍 catch 后只 Toast `error.message`，没有按 401/403/409/429/5xx 分支处理；401 由全局处理器统一收起会话。
 
 ### 7.3 产品化全局错误模型
 
@@ -386,7 +392,7 @@ status, errorCode, message, requestId, retryAfter, details, isNetworkError, isAb
 - 统计失败仅Toast，图表没有稳定内联错误态。
 - ECharts容器没有文本替代、数据表或可访问摘要。
 - “请求错误”行使用可点击 `div`，没有 button/link语义、tabindex或键盘事件。
-- 页面离开后组件销毁，时间范围和自动刷新设置丢失。
+- 时间范围已同步到 URL（`range`/`start`/`end`），刷新/前进后退可恢复；自动刷新档位仍是页面内状态，离开页面或刷新后丢失；`RouterView` 未启用 keep-alive，切换页面会重建图表并重新请求。
 - 实时流断开不等同于历史统计不可用，应作为局部状态呈现。
 
 ---
@@ -439,7 +445,7 @@ status, errorCode, message, requestId, retryAfter, details, isNetworkError, isAb
 
 ### 10.5 当前UI限制
 
-- 切页会销毁复杂渠道草稿，没有离开确认。
+- 复杂渠道草稿已有路由离开与抽屉关闭确认，但确认放弃后不跨页持久化；无数据场景的脏判定仅由单测覆盖。
 - 多个长表单主要依赖提交时解析错误，字段级校验不足。
 - 超级管理员能查看全部owner，但新增编辑器不提供清晰的owner分配流程；owner规则以服务端为准。
 - 导入文件没有预览、差异、覆盖策略确认和大小上限。
@@ -505,7 +511,7 @@ status, errorCode, message, requestId, retryAfter, details, isNetworkError, isAb
 - 删除提示只显示用户名，未说明渠道、Key和日志影响。
 - 密码重置成功不说明已有会话是否失效。
 - 无搜索、筛选、分页、最近登录或审计入口。
-- 页面切换会关闭表单并丢弃输入，没有脏表单提示。
+- 页面切换或关闭弹窗已有未保存确认；确认放弃后输入不保留，且无跨页草稿持久化。
 
 ---
 
@@ -579,7 +585,7 @@ status, errorCode, message, requestId, retryAfter, details, isNetworkError, isAb
 - 列表从服务端加载全部匹配结果，再在前端分页；大数据量下性能和一致性有限。
 - 模型生命周期为两段式：启用↔停用，停用后再删除；按钮图标与文案仍需与实际阶段保持一致。
 - Catalog JSON和tiers错误主要在保存时Toast，没有字段定位。
-- 页面状态在切页/刷新后丢失。
+- 筛选、分页与 `pageSize` 已同步到 URL，刷新/前进后退可恢复；页面切换仍卸载组件，未提交的编辑草稿在离开确认后丢弃、滚动位置丢失；无数据场景的脏判定仅由单测覆盖。
 
 ### 14.4 模型目录导入导出
 
@@ -622,7 +628,7 @@ status, errorCode, message, requestId, retryAfter, details, isNetworkError, isAb
 - 服务配置：访问范围 localhost/LAN、LAN 警告、端口 1024–65535、当前绑定地址、管理台地址、是否桌面托管、保存与 Tauri 重启提示；
 - 汇率设置：`usd_cny_rate`，用于双币种折算展示；
 - 代理策略：Probe 拦截开关，经 `GET/PUT /system-settings/proxy-settings` 读写数据库 `ProxySetting`；
-- 注意：组件支持普通用户进入「图片识别」分区，但 `App.vue` 的 `ensureAllowedActiveTab()` 仍禁止普通用户停留在 system-settings，当前会被重定向（GAP，见 TBD-UI-013）。
+- 2026-12-05 重构后 `system-settings` 路由对所有登录用户开放，普通用户只见「图片识别」分区；服务配置、汇率设置、代理策略由页面内 `session.isSuperadmin` 隐藏，服务端仍按 owner 收敛（TBD-UI-013 已按放开处理）。
 
 ### 15.2 当前交互
 
@@ -634,7 +640,7 @@ status, errorCode, message, requestId, retryAfter, details, isNetworkError, isAb
 
 ### 15.3 当前限制
 
-- 修改草稿后点击刷新或切页会直接覆盖/丢弃，没有确认。
+- 修改草稿后刷新或切页会触发未保存确认（路由守卫 + `beforeunload`）；确认放弃后草稿不保留。
 - Web/Docker形态保存后只能提示重启，没有具体操作指引或健康验证。
 - LAN模式仍可能使用明文HTTP。
 - Probe 拦截开关已迁移到数据库 `ProxySetting`；Rust 侧仍定义 `intercept_probe_requests` 并注入 `OPENCODEX_INTERCEPT_PROBE_REQUESTS`，但 .NET 当前没有该环境变量的读取方，桌面设置与代理策略存在双事实源（见 TBD-UI-015）。
@@ -688,6 +694,7 @@ status, errorCode, message, requestId, retryAfter, details, isNetworkError, isAb
 - 移动卡片显示核心字段；
 - 服务端分页，默认20，可选20/50/100/200；
 - 筛选提交同时刷新列表和统计；任一失败时回滚原筛选和视图快照；
+- 连续翻页用动作代次与「最后成功快照」保证一致：被取代的中间页不提交 URL、不参与回滚，失败时回滚到最后成功快照，避免 URL/页码/数据互相撕裂；
 - 当前默认“前后3小时”包含未来3小时，是否为预期需确认。
 
 ### 16.5 当前详情
@@ -702,7 +709,7 @@ status, errorCode, message, requestId, retryAfter, details, isNetworkError, isAb
 
 ### 16.6 当前限制
 
-- 切到其他页面后筛选、页码、列设置和自动刷新全部丢失。
+- 筛选、页码与 `pageSize` 已同步到 URL，切页/刷新/前进后退可恢复；日志筛选的未提交草稿不纳入未保存变更保护，日志列设置、自动刷新档位和滚动位置仍会丢失。
 - 详情可能包含凭证、Prompt、用户数据或上游响应；当前后端没有日志脱敏层，日志正文（含 Authorization/Cookie/图片 base64）完整入库，UI 主要依赖权限约束，缺少统一脱敏视图和揭示提示。
 - “清除全部日志”不可恢复，只用一次Popconfirm；缺少近期认证和影响数量预览。
 - 大型JSON和长SSE一次性渲染可能造成性能问题。
@@ -877,6 +884,8 @@ flowchart LR
 2. 提示覆盖菜单切换、浏览器后退、刷新、关闭Dialog/Drawer和退出。
 3. 用户可继续编辑或明确丢弃。
 4. 敏感草稿不提供不安全的自动持久化选项。
+
+**当前实现（2026-12-05 实测）**：`frontend/src/shared/composables/useUnsavedChanges.ts` 提供路由离开确认与 `beforeunload`；users、access-keys、web-search、model-catalog、system-settings、channels 六个模块接入；users/access-keys/web-search/model-catalog/channels 的编辑弹窗/抽屉在脏状态下统一确认「放弃未保存的修改？」。第三轮补齐认证边界：`meta.public` 目标直接放行，`AdminLayout` 注销前通过 `confirmDiscardAllUnsavedChanges()` 统一确认（取消则保持登录）。`e2e/unsaved-changes.spec.ts`（3 个用例）覆盖用户弹窗路由离开/关闭确认、注销前确认草稿、401 失效跳登录不被拦截。残留：无跨页草稿持久化、日志筛选草稿不纳入保护，部分无数据场景仅单测覆盖、浏览器未逐路径验证。
 
 #### REQ-UI-007（MUST）应用外壳角色与身份清晰
 
@@ -1202,6 +1211,8 @@ flowchart LR
 3. 覆盖脏表单、导入预览、危险确认和chunk失败。
 4. PR构建必须运行测试和生产build。
 
+**当前实现（2026-12-05 实测）**：`frontend/package.json` 已提供 `test`/`test:unit`/`test:component`/`test:e2e`/`typecheck`/`typecheck:e2e`/`lint`/`check` 脚本；`.github/workflows/frontend-checks.yml` 在 `frontend/**` 变更的 PR/push 运行 lint、typecheck、typecheck:e2e、`npm test`、build，并用 mock API + Vite 5174 运行 Playwright。未覆盖：三档以上视口、axe/键盘自动扫描、chunk 失败与脏表单用例；E2E 不连接真实后端。
+
 #### REQ-UI-046（SHOULD）前端可观测性
 
 **验收标准**：
@@ -1214,7 +1225,7 @@ flowchart LR
 
 **验收标准**：
 1. 渠道页实时状态只消费实际存在的 `/channels/runtime/stream`，不引用已删除或未实现的路由。
-2. 发现模型与连接测试由[渠道页](<../frontend/src/Channels.vue>)及[流式请求函数](<../frontend/src/channelTestStream.js>)调用实际的 `POST /discover-models`、`POST /test-channel/stream`；旧 `probeModels`/`probeStream` 未接线封装已清理，不作为可用管理能力。
+2. 发现模型与连接测试调用实际的 `POST /discover-models`、`POST /test-channel/stream`（模块 API 为 `frontend/src/modules/channels/api/channels.ts` 与 `state/channelTestStream.js`）；重构后已无 `frontend/src/api/` 目录，旧 `probeModels`/`probeStream` 导出已删除。
 3. 连接测试失败时页面能展示上游原始错误，日志列表对该类 Key 显示「连接测试」。
 
 #### REQ-UI-048（MUST）渠道级模型覆盖能力边界明确
@@ -1242,7 +1253,7 @@ flowchart LR
 
 **验收标准**：
 1. 图片识别分区按 owner 隔离，普通用户只能读写自己的配置；服务配置、汇率设置、代理策略仅超级管理员可用。
-2. 普通用户入口的开放策略按 TBD-UI-013 结论执行；在结论前外壳与组件行为必须一致，不得出现"组件可显示但立即被重定向"的中间态。
+2. 普通用户可直接进入 `/admin/system-settings`，仅见「图片识别」分区；服务配置、汇率设置、代理策略仅超级管理员可见（TBD-UI-013 已按放开外壳、保留服务端 owner 收敛处理）。
 3. 代理策略读写 `/system-settings/proxy-settings`，并与桌面端残留字段的唯一事实源策略保持一致（TBD-UI-015）。
 
 #### REQ-UI-052（MUST）日志实时刷新与详情内容完整
@@ -1256,9 +1267,10 @@ flowchart LR
 #### REQ-UI-053（MUST）管理 API 分层完成迁移
 
 **验收标准**：
-1. 业务页面统一通过 `frontend/src/api/*` 分层模块调用管理 API，不再依赖 `App.vue` 注入的单一 `api()`。
-2. 旧路径别名（如 `/channels/batch`）在使用方全部迁移完成后再评估删除。
-3. 迁移过程中页面行为、错误处理与 401 语义保持不变。
+1. 业务页面统一通过 `frontend/src/modules/*/api/*.ts` 领域模块调用管理 API，管理 API 请求统一经 `frontend/src/shared/http/client.ts`（SSE 走 `shared/realtime/sseClient.js`，渠道连接测试的 POST 流由模块内 `fetch` 封装读取）；不再依赖 `App.vue` 注入的单一 `api()`，旧 `frontend/src/api/` 目录已在重构中删除。
+2. 页面不再接收 `api`/`isSuperadmin` prop，权限与会话来自 session store，请求取消通过 `AbortSignal` 传入领域 API。
+3. 旧路径别名（如 `PATCH /channels/batch`）由后端保留为兼容契约，前端批量编辑仍调用该路径；删除别名前需先迁移前端调用方并评估外部调用方。
+4. 迁移过程中页面行为、错误处理与 401 语义保持不变；401 已收敛到全局处理器。
 
 ---
 
@@ -1266,27 +1278,36 @@ flowchart LR
 
 ### 21.1 页面到接口
 
-| 页面 | 主要接口 |
+| 页面 | 主要接口（按 `frontend/src/modules/*/api/*.ts` 实际 request 路径） |
 |---|---|
-| 启动/认证 | `/setup/status`、`/setup`、`/session`、`/login`、`/logout` |
-| 仪表盘 | `/stats`、`/stats/summary`、`/stats/timeseries`、`/stats/model-distribution`、`/stats/error-distribution`、`/monitor/active-channels/stream`、`/monitor/recent-errors/stream`、`/logs/{id}` |
-| 渠道 | `/channels`、`/channels/select-list`、`/channels/{id}`、`/channels/runtime`、`/channels/runtime/stream`、`/channels/bulk-import`、`/channels/batch`（旧别名）、`/channels/{id}/health-reset`、`/channels/{id}/model-infos`、`POST /discover-models`、`POST /test-channel/stream` |
-| API Key | `/api-keys`、`/api-keys/{id}`、`/api-keys/import`、超级管理员创建时 `/users` |
-| 用户 | `/users`、`/users/{username}` |
-| Web Search | `/web-search`、`/web-search/import`、`/web-search/test-key` |
-| 模型信息 | `/model-providers`、`/model-infos`、`/model-infos/select-list`、`/model-infos/{id}`、`/model-infos/batch`、`/model-catalog/export`、`/model-catalog/import`、`/model-catalog/sync`、`/channels/{channelId}/model-infos` |
-| 系统设置 | `/system-settings`、`/system-settings/proxy-settings`、`/system-settings/vision-transfer`、`/system-settings/vision-transfer/candidates`；Tauri `restart_backend` command |
-| 请求日志 | `/logs`、`DELETE /logs`、`/logs/{id}`、`/logs/stream`、`/log-filter-options`、`/stats` |
+| 启动/认证 | `GET /setup/status`、`POST /setup`、`GET /session`、`POST /login`、`POST /logout` |
+| 仪表盘 | `GET /stats`、`GET /monitor/active-channels/stream`、`GET /monitor/recent-errors/stream`、`GET /logs/{id}` |
+| 渠道 | `GET/POST /channels`、`GET/PUT/DELETE /channels/{id}`、`PATCH /channels/batch`、`POST /channels/bulk-import`、`POST /channels/{id}/reset-health`、`GET /channels/runtime/stream`、`GET /channels/{id}/model-infos`、`PUT /channels/{id}/model-infos`、`DELETE /channels/{id}/model-infos/{modelInfoId}`、`GET /model-providers`、`POST /discover-models`、`POST /test-channel/stream` |
+| API Key | `GET/POST /api-keys`、`PATCH/DELETE /api-keys/{id}`、`POST /api-keys/import`、`GET /users`（超级管理员创建时选择 owner） |
+| 用户 | `GET/POST /users`、`PATCH/DELETE /users/{username}` |
+| Web Search | `GET /web-search`、`POST /web-search`、`POST /web-search/import`、`POST /web-search/test-key` |
+| 模型信息 | `GET/POST /model-providers`、`PATCH/DELETE /model-providers/{id}`、`GET/POST /model-infos`、`PATCH/DELETE /model-infos/{id}`、`POST /model-infos/batch`、`GET /model-catalog/export`、`POST /model-catalog/import`、`POST /model-catalog/sync` |
+| 系统设置 | `GET/PUT /system-settings`、`GET/PUT /system-settings/proxy-settings`、`GET/PUT/DELETE /system-settings/vision-transfer`、`GET /system-settings/vision-transfer/candidates`、`GET /users/options`；Tauri `restart_backend` command |
+| 请求日志 | `GET /logs`、`DELETE /logs`、`GET /logs/{id}`、`GET /logs/stream`、`GET /log-filter-options`、`GET /stats`、`GET /model-infos/select-list`、`GET /channels/select-list`、`GET /api-keys/select-list`、`GET /users/options` |
+
+说明：本表按 2026-12-05 前端重构后的实际调用整理。后端仍存在但当前前端未调用的端点不列入依赖，例如拆分统计 `/stats/summary`、`/stats/timeseries`、`/stats/model-distribution`、`/stats/error-distribution`，监控快照 `/monitor/active-channels`、`/monitor/recent-errors`，渠道运行时快照 `GET /channels/runtime`，单条读取 `GET /model-infos/{id}`、`GET /api-keys/{id}`；`/channels/select-list`、`/api-keys/select-list`、`/model-infos/select-list` 由请求日志页筛选下拉使用，`/users/options` 同时用于日志筛选下拉与系统设置的用户选择。
 
 ### 21.2 前端第三方依赖
 
-| 依赖 | 用途 | 产品风险 |
-|---|---|---|
-| Vue 3 | 组件和响应式 | 路由/状态层当前未引入 |
-| Element Plus | UI组件 | 需统一a11y和移动覆写 |
-| ECharts | 仪表盘图表 | Canvas可访问性和bundle体积 |
-| vue-json-pretty | 日志JSON详情 | 超大JSON性能与敏感内容 |
-| Tauri API | 桌面后端重启 | 只能在Tauri runtime调用 |
+运行依赖（`frontend/package.json`，2026-12-05）：
+
+| 依赖 | 版本 | 用途 | 产品风险 |
+|---|---|---|---|
+| Vue 3 | ^3.5.24 | 组件和响应式 | 部分超大 SFC 仍是 JS `<script setup>`，TypeScript 为渐进迁移（`allowJs`） |
+| Vue Router 4 | ^4.6.5 | history 路由，base `/admin/` | 深链依赖后端 SPA fallback；无 keep-alive/滚动恢复 |
+| Pinia | ^3.0.4 | 跨页面客户端状态（会话、主题） | 偏好状态无版本化迁移，损坏时需安全回退 |
+| TanStack Vue Query | ^5.108.4 | 服务端数据读取与缓存 | 缓存失效与刷新体验需持续验证 |
+| Element Plus | ^2.12.0 | UI组件 | 需统一a11y和移动覆写 |
+| ECharts | ^5.6.0 | 仪表盘图表 | Canvas可访问性和bundle体积 |
+| vue-json-pretty | ^2.6.0 | 日志JSON详情 | 超大JSON性能与敏感内容 |
+| Tauri API | ^2.11.1 | 桌面后端重启 | 只能在Tauri runtime调用 |
+
+开发与测试依赖：Vite 7、TypeScript 5（`allowJs` 渐进迁移）、Vitest 5 + happy-dom + @vue/test-utils、Playwright、ESLint 10（flat config）、vue-tsc。命令见 §23.3。
 
 ---
 
@@ -1294,53 +1315,53 @@ flowchart LR
 
 ### 22.1 当前实现事实
 
-1. 管理台基于Vue 3、Element Plus、ECharts，部署在 `/admin/`。
-2. 页面均异步加载。
-3. 应用有顶栏、260/72px侧栏、移动280px Drawer。
-4. 普通用户和超级管理员菜单不同，服务端做最终权限校验。
-5. 八个主要页面均已有桌面交互；多数列表具备移动卡片。
-6. Dashboard 使用历史统计 + 两条 SSE 实时流（`/monitor/active-channels/stream`、`/monitor/recent-errors/stream`）；全台共 4 条 SSE，另有 `/channels/runtime/stream` 与 `/logs/stream`。
-7. Logs具有草稿/已应用筛选、服务端分页、详情和SSE查看。
-8. 全局CSS已考虑100dvh、safe-area、44px触控和16px移动输入。
+1. 管理台基于 Vue 3 + Vite + Vue Router 4（history，base `/admin/`）+ Pinia + TanStack Vue Query + TypeScript（`allowJs` 渐进迁移），部署在 `/admin/`。
+2. 八个业务页面已按业务域迁入 `frontend/src/modules/<domain>/{views,api,state,composables,components}`；`app/` 负责 bootstrap/router/layout/theme，`shared/` 负责 HTTP、SSE、工具与通用组件，`styles/` 拆分为 tokens/base/shell/各业务/overlays/responsive。
+3. 页面通过路由动态 `import()` 异步加载；菜单由 route meta 派生，权限由 `meta.superadminOnly` 声明；超管专属页为 `users`、`web-search`、`model-catalog`。
+4. 路由守卫处理会话初始化、setup 跳转、未登录 redirect 与超管页面拦截；`app/bootstrap.ts` 注册 401 处理器清空会话并跳登录；HTTP 客户端抛结构化 `HttpError`。
+5. 应用有顶栏（含主题切换）、260/72px 侧栏、移动 280px Drawer；主题选择持久化到 `localStorage`。
+6. 普通用户和超级管理员菜单不同，服务端做最终权限校验；系统设置对普通用户开放，仅「图片识别」分区可见。
+7. 八个主要页面均已有桌面交互；多数列表具备移动卡片。
+8. Dashboard 使用历史统计 + 两条 SSE 实时流（`/monitor/active-channels/stream`、`/monitor/recent-errors/stream`）；全台共 4 条 SSE，另有 `/channels/runtime/stream` 与 `/logs/stream`。
+9. Logs具有草稿/已应用筛选、服务端分页、详情和SSE查看；筛选与页码同步到 URL。
+10. 全局CSS已考虑100dvh、safe-area、44px触控和16px移动输入；全局样式按 tokens/base/shell/各业务/overlays/responsive 拆分，并有结构测试。
+11. 前端测试（2026-12-05 实测）：`node --test` 13 个文件（12 个 `src/**/*.test.js` + `e2e/mock-api-server.test.mjs`）/110 用例、`npx vitest run` 57 个文件/440 用例、`npm run test:e2e` 15 个用例（mock API，3 个文件）；`npm run check` 串联 lint/typecheck/typecheck:e2e/test/build；`.github/workflows/frontend-checks.yml` 在 `frontend/**` 变更的 PR/push 运行质量门禁与 E2E。
+12. 本轮未重跑后端 `dotnet test`，后端测试基线数字沿用仓库记录（`main@235da3f4` 为 1029 个测试全绿）。
+13. 其他近期修复（2026-12-05）：仪表盘 Query 缓存按账号作用域（`session.queryScopeKey`）并在退出/401/切换账号时取消在途查询后清空；日志列表与统计同一代次「全部成功才提交」，任一失败保留上一份完整快照；HTTP 200 但响应 JSON 损坏时抛 `HttpError`（`INVALID_RESPONSE`），不回填空数据；Web Search 要编辑的 Key 已不存在时拒绝提交并提示刷新；模型目录导入预检/提交进行中禁止关闭，关闭时使代次失效，迟到响应不会污染新弹窗；日志连续翻页以动作代次 + 最后成功快照为基线，被取代的中间页不提交 URL、不参与回滚。
 
 ### 22.2 已知限制
 
-1. 无Vue Router，URL、刷新、前进后退和深链不表达页面。
-2. `v-if`切页销毁组件，绝大多数页面状态丢失。
-3. 无统一脏表单保护。
-4. 无异步chunk加载/错误组件。
-5. API helper不保留status/request ID，无全局401/403。
-6. 页面错误大量只用Toast，加载失败可能被误显示为空态。
-7. 响应式断点600/767/900混用。
-8. Dashboard可点击div和ECharts存在可访问性缺口。
-9. 部分图标按钮缺少aria-label，缺少reduced-motion规范。
-10. API Key明文文案、列表复制和导出与README冲突。
-11. 系统设置组件支持普通用户「图片识别」分区，但 `App.vue` 的 `ensureAllowedActiveTab()` 仍把 `system-settings` 列为普通用户禁用，普通用户会被重定向（UI 与组件能力冲突）。
-12. 渠道、API Key和Web Search导出含明文凭证。
-13. 导入没有预览、冲突策略、大小限制和逐项结果。
-14. Web Search本地先变更，保存失败缺少可靠回滚。
-15. 日志列设置不持久化，大JSON/SSE可能造成性能问题。
-16. Probe 开关已迁移到数据库 `ProxySetting`，但 Rust 侧仍保留 `intercept_probe_requests` 并注入 `OPENCODEX_INTERCEPT_PROBE_REQUESTS`，.NET 无消费者，存在双事实源。
-17. 前端package scripts只有dev/build，没有正式test/a11y/e2e门禁。
-18. `frontend/src` 现有 9 个 `node --test` 测试文件（渠道状态/顺序/流、日志 TPS、模型目录导入、峰谷定价、视觉转移、`api/sseClient.test.js`），但没有 `test` script，CI 也未运行这些用例。
+1. 无全局错误模型：异步 chunk/路由懒加载失败没有 loading/error 组件、超时与重试，部署版本切换后旧 chunk 404 无恢复提示。
+2. 未保存变更保护已落地：`shared/composables/useUnsavedChanges.ts` + 六个模块覆盖路由离开与 `beforeunload`，users/access-keys/web-search/model-catalog/channels 的弹窗/抽屉关闭统一确认；公共路由（登录/初始化/错误页）直接放行，注销前经全局注册表统一确认；残留为无跨页草稿持久化、日志筛选草稿不纳入，以及部分无数据场景的脏判定只有单测覆盖、浏览器未逐路径验证。
+3. `RouterView` 未启用 keep-alive，切页仍卸载组件并重新请求；只有仪表盘、请求日志、模型目录把筛选/分页写入 URL，其余页面筛选、列设置、自动刷新档位和滚动位置仍丢失。
+4. `HttpError` 已提供 status/code 与全局 401，但多数页面仍 catch 后只 Toast `error.message`，加载失败仍可能被误显示为空态；403 没有统一无权限页。
+5. 响应式断点未完全统一：`styles/` 已收敛为 1500/900/600（`styles/index.test.js` 守护），但 `channels`、`model-catalog` 组件内仍保留 767px 断点。
+6. Dashboard可点击div和ECharts存在可访问性缺口。
+7. 部分图标按钮缺少aria-label，缺少reduced-motion规范；无 axe/键盘自动化扫描。
+8. API Key明文文案、列表复制和导出与README冲突。
+9. 渠道、API Key和Web Search导出含明文凭证。
+10. 渠道导入没有预览、冲突策略、大小限制和逐项结果。
+11. 日志列设置不持久化，大JSON/SSE可能造成性能问题。
+12. Probe 开关已迁移到数据库 `ProxySetting`，但 Rust 侧仍保留 `intercept_probe_requests` 并注入 `OPENCODEX_INTERCEPT_PROBE_REQUESTS`，.NET 无消费者，存在双事实源。
+13. 前端已有 lint/typecheck/unit/component/E2E 门禁（`frontend-checks.yml`），但仍有缺口：无前端错误采集（REQ-UI-046）、无视觉回归、E2E 使用 mock API 而非真实后端、a11y 自动化不足、chunk 预算未冻结；`deploy-dev.yml` 仍只做前端 `ci`+`build`、`desktop-release.yml` 不跑前端，两者未接入前端 lint/test/E2E。
 
 ### 22.3 TBD
 
 | 编号 | 事项 | 推荐方向 | 决策方 |
 |---|---|---|---|
-| TBD-UI-001 | 正式路由路径和日志筛选URL字段 | 采用语义路径，敏感值禁止入URL | 产品+前端 |
-| TBD-UI-002 | 页面状态保留时长 | 会话内保留，用户偏好长期保留 | 产品+前端 |
-| TBD-UI-003 | 统一响应式断点 | 基于内容和设计Token统一三档 | 设计+前端 |
-| TBD-UI-004 | 首屏/chunk/交互性能预算 | 结合部署硬件和LAN场景实测冻结 | 前端+架构 |
+| TBD-UI-001 | 日志筛选 URL 字段与其余页面 URL 状态粒度 | 语义路径已于 2026-12-05 重构落地；待定日志筛选短键名及其它页面哪些状态进 URL，敏感值禁止入URL | 产品+前端 |
+| TBD-UI-002 | 页面状态保留时长 | 会话内保留，用户偏好长期保留；当前仅 URL 状态可恢复，keep-alive/草稿保留策略未定 | 产品+前端 |
+| TBD-UI-003 | 统一响应式断点 | `styles/` 已收敛 1500/900/600，待清理组件内 767px 等遗留断点并统一三档 | 设计+前端 |
+| TBD-UI-004 | 首屏/chunk/交互性能预算 | 结合部署硬件和LAN场景实测冻结；当前 `chunkSizeWarningLimit=550` 仅为构建警告阈值，非冻结预算 | 前端+架构 |
 | TBD-UI-005 | API Key明文策略 | 推荐创建时一次性显示 | 安全+产品 |
 | TBD-UI-006 | 明文导出是否保留 | 推荐默认关闭，必要时近期认证 | 安全+产品 |
 | TBD-UI-007 | 日志默认“前后3小时”是否应改最近3小时 | 推荐改为最近3小时 | 产品+数据 |
 | TBD-UI-008 | 日志详情脱敏范围和揭示权限 | 默认脱敏，受控揭示 | 安全+运维 |
 | TBD-UI-009 | 超级管理员是否可为他人创建渠道 | 若支持需显式owner字段和审计 | 产品+权限 |
 | TBD-UI-010 | 前端错误采集平台和保留期 | 仅采集元数据，不采敏感正文 | 运维+安全 |
-| TBD-UI-011 | 是否支持暗色/高对比主题 | 高对比为可访问性优先，暗色可后续 | 设计+产品 |
+| TBD-UI-011 | 是否支持高对比主题 | 暗色/跟随系统已于 2026-12-05 重构实现（`app/stores/theme.ts`，localStorage 持久化）；高对比主题仍待定 | 设计+产品 |
 | TBD-UI-012 | 离开页面时后台测试是否继续 | 按任务类型定义，结果可回查 | 产品+后端 |
-| TBD-UI-013 | 普通用户是否允许进入系统设置的「图片识别」分区 | 组件已支持，建议放开外壳限制并保留服务端 owner 收敛 | 产品+前端+安全 |
+| TBD-UI-013（已定） | 普通用户进入系统设置的「图片识别」分区 | 2026-12-05 已放开外壳：`system-settings` 对所有登录用户开放，普通用户仅见「图片识别」；服务端 owner 收敛不变 | 产品+前端+安全 |
 | TBD-UI-014（已定） | 渠道级模型覆盖暴露 `v2_agent_simulation` | 继承全局/开启/关闭；渠道显式值优先 | 产品+后端 |
 | TBD-UI-015 | 桌面 `intercept_probe_requests` 残留字段与 `OPENCODEX_INTERCEPT_PROBE_REQUESTS` 注入的兼容/删除策略 | 明确唯一事实源为数据库 `ProxySetting` | 产品+桌面端 |
 
@@ -1350,14 +1371,24 @@ flowchart LR
 
 ### 23.1 应用外壳和构建
 
-- `frontend/src/App.vue`
-  - 启动状态、API helper、角色菜单、侧栏/移动Drawer、tab切换、退出。
-- `frontend/src/main.js`
-  - Element Plus按组件注册和应用挂载。
-- `frontend/src/style.css`
-  - 全局壳、工具栏、表格、Dialog/Drawer、响应式、safe-area和44px规则。
+- `frontend/src/main.ts`、`frontend/src/app/bootstrap.ts`
+  - 应用装配：Pinia、Router、Vue Query、Element Plus、主题、401 处理器与挂载。
+- `frontend/src/app/App.vue`
+  - config-provider、启动加载态与 `RouterView`；不再持有 `activeTab`。
+- `frontend/src/app/layouts/AdminLayout.vue`
+  - 顶栏（含主题切换）、由 route meta 派生的角色菜单、侧栏/移动 Drawer、退出。
+- `frontend/src/app/router/{routes,guards,url}.ts`
+  - 路由表、会话/setup/登录/超管守卫、`meta.title` 标题与 base 前缀归一化。
+- `frontend/src/app/stores/theme.ts`
+  - 浅色/深色/跟随系统主题（localStorage 持久化）。
+- `frontend/src/shared/http/client.ts`
+  - 统一 HTTP 客户端、`HttpError`、401 全局处理器、query 构建。
+- `frontend/src/shared/realtime/sseClient.js`
+  - 统一 SSE 客户端（含 `node:test`）。
+- `frontend/src/styles/index.css` 与拆分文件
+  - tokens/base/shell/各业务/overlays/responsive；`styles/index.test.js` 守护结构与断点。
 - `frontend/vite.config.js`
-  - `/admin/` base、开发代理、生产输出、manual chunks。
+  - `/admin/` base、开发代理（按 `Accept` 区分文档导航与 API）、生产输出、manual chunks。
 - `frontend/index.html`
   - `zh-CN`、viewport、标题和应用根节点。
 - `opencodex_proxy/src/Presentation/OpenCodex.Api/Hosting/OpenCodexApplicationBuilderExtensions.cs`
@@ -1365,38 +1396,38 @@ flowchart LR
 
 ### 23.2 页面源码
 
-- `frontend/src/Dashboard.vue`
-- `frontend/src/Channels.vue`
-- `frontend/src/AccessKeys.vue`
-- `frontend/src/Users.vue`
-- `frontend/src/WebSearch.vue`
-- `frontend/src/ModelCatalog.vue`
-- `frontend/src/SystemSettings.vue`
-- `frontend/src/Logs.vue`
-- `frontend/src/Setup.vue`
-- `frontend/src/Login.vue`
-- `frontend/src/tauriBackend.js`
-- `frontend/src/pricingOffPeak.js`、`frontend/src/modelCatalogImportState.js`、`frontend/src/visionTransferState.js`
-- `frontend/src/api/*`（分层模块，业务页面迁移未完成；`sseClient.js` 已被页面直接复用）
+- `frontend/src/modules/dashboard/views/DashboardView.vue`（同模块 `api/`、`state/`、`composables/`、`components/`）
+- `frontend/src/modules/channels/views/ChannelsView.vue`
+- `frontend/src/modules/access-keys/views/AccessKeysView.vue`
+- `frontend/src/modules/users/views/UsersView.vue`
+- `frontend/src/modules/web-search/views/WebSearchView.vue`
+- `frontend/src/modules/model-catalog/views/ModelCatalogView.vue`
+- `frontend/src/modules/system-settings/views/SystemSettingsView.vue`
+- `frontend/src/modules/logs/views/LogsView.vue`
+- `frontend/src/modules/auth/views/SetupView.vue`、`frontend/src/modules/auth/views/LoginView.vue`
+- `frontend/src/modules/*/api/*.ts`（八个领域 API 模块）
+- 模块内 `state/`、`composables/`、`components/` 承载纯逻辑、请求编排与复用组件
+- `frontend/src/shared/platform/tauriBackend.ts`（桌面后端重启）
+- 应用级页面 `frontend/src/app/views/{InitErrorView,NotFoundView}.vue`
+- 旧根级 `frontend/src/*.vue`、`frontend/src/api/*` 与 `style.css` 已在重构中删除，逻辑迁入上述模块
 
-### 23.3 当前前端测试
+### 23.3 当前前端测试（2026-12-05 实测）
 
-- `frontend/src/channelTestState.test.js`
-  - 渠道测试连接、流式、成功/失败等状态转换。
-- `frontend/src/channelImagesState.test.js`
-  - 图片渠道方言、retry=0和兼容规则处理。
-- `frontend/src/channelOrdering.test.js`、`frontend/src/channelTestStream.test.js`
-  - 渠道排序与流式测试状态。
-- `frontend/src/logTps.test.js`
-  - 日志输出速度（TPS）计算。
-- `frontend/src/modelCatalogImportState.test.js`
-  - 模型目录导入/远端同步预览状态机。
-- `frontend/src/pricingOffPeak.test.js`
-  - 峰谷窗口、时区与折扣换算纯逻辑。
-- `frontend/src/visionTransferState.test.js`
-  - 视觉转移主/兜底配置状态与校验。
-- `frontend/package.json`
-  - 当前只有 `dev`、`build` script；没有正式test script。
+全部命令在 `frontend/` 下执行。
+
+- `node --test`：13 个测试文件（12 个 `src/**/*.test.js` + `e2e/mock-api-server.test.mjs`）、110 用例通过（纯业务逻辑、样式结构与 mock API 契约测试；含 `channelTestStream` 的 LF/CRLF/CR 及跨块事件名/错误终态回归）。
+  - `modules/channels/state/channelTestState.test.js`：渠道测试连接、流式、成功/失败状态转换；
+  - `modules/channels/state/channelImagesState.test.js`：图片渠道方言、retry=0 和兼容规则；
+  - `modules/channels/state/channelOrdering.test.js`、`channelTestStream.test.js`：渠道排序与流式测试状态（后者含 LF/CRLF/CR 与跨块事件名/错误终态回归）；
+  - `modules/logs/state/logTps.test.js`：日志输出速度（TPS）计算；
+  - `modules/model-catalog/state/modelCatalogImportState.test.js`、`modelEditorState.test.js`、`pricingOffPeak.test.js`：模型目录导入/同步预览、编辑器状态与峰谷换算；
+  - `modules/system-settings/state/visionTransferState.test.js`、`modules/web-search/state/webSearchState.test.js`；
+  - `shared/realtime/sseClient.test.js`、`styles/index.test.js`。
+- `npx vitest run`：57 个 `src/**/*.spec.ts`、440 用例通过（Vitest 5 + happy-dom + @vue/test-utils），覆盖 router guard/url、session store、各模块 `state/` 与 `composables/`（含日志连续翻页一致性、`useUnsavedChanges`）、`shared/http/client` 与 `shared/utils/*`。
+- `npm run test:e2e`：Playwright 15 个用例通过（`e2e/auth.spec.ts`、`e2e/admin-smoke.spec.ts`、`e2e/unsaved-changes.spec.ts`）；自启 mock API `127.0.0.1:18099` 与 Vite `127.0.0.1:5174`，不依赖真实后端，覆盖登录、八页菜单与标题、深链刷新、角色菜单与超管路由拦截、初始化流程，以及未保存弹窗脏状态下路由离开/关闭确认、注销前确认草稿（取消保持登录）、401 失效跳登录不被拦截。
+- `npm run lint`、`npm run typecheck`、`npm run typecheck:e2e`、`npm run build` 通过；`npm run check` 串联 lint + typecheck + typecheck:e2e + test + build。
+- `frontend/package.json` 脚本：`dev`、`build`、`preview`、`test`（`node --test && vitest run`）、`test:unit`、`test:component`、`test:e2e`、`typecheck`、`typecheck:e2e`、`lint`、`check`。
+- CI：`.github/workflows/frontend-checks.yml` 在 `frontend/**` 或自身变更的 PR/push 触发；quality job 执行 `npm ci`、lint、typecheck、typecheck:e2e、`npm test`、build 并上传产物；e2e job 安装 chromium 后运行 `npm run test:e2e`。`deploy-dev.yml`、`desktop-release.yml` 未改，也未接入前端 lint/test/E2E。
 
 ### 23.4 后端路由测试证据
 
@@ -1404,9 +1435,11 @@ flowchart LR
   - setup状态和首次创建流程。
 - `opencodex_proxy/tests/OpenCodex.Api.Tests/RouteTests.cs`
   - 新管理路由可用、旧 `/admin/api/*`路由不可用、失败HTTP状态、渠道/价格权限和持久Cookie。
-- 各领域单元/集成测试可追踪到对应专题，但当前缺少浏览器级端到端测试。
+- 各领域单元/集成测试可追踪到对应专题；浏览器端已有 3 个 Playwright 文件/15 个用例（mock API，含未保存变更保护与认证失效边界回归），但关键 CRUD、真实后端与移动矩阵仍未覆盖。
 
 ### 23.5 必补浏览器测试矩阵
+
+2026-12-05 已落地 Playwright 冒烟子集（见 §23.3），覆盖入口、登录、八页导航、深链刷新、角色权限与未保存弹窗的离开/关闭确认；下列矩阵仍为待补目标（含脏表单、真实后端与移动视口）。
 
 1. `/admin`、`/admin/`、八页深链、404和版本更新chunk失败。
 2. setup、login、logout、session恢复、并发401、403。
@@ -1433,6 +1466,7 @@ flowchart LR
 - 已覆盖 `/admin/`入口、启动状态、信息架构、角色可见性、路由、页面状态和会话失效。
 - 已逐页覆盖 Dashboard、Channels、API Keys、Users、Web Search、ModelCatalog、System Settings、Logs。
 - 已覆盖桌面、移动、加载、空态、错误态、异步chunk、Dialog/Drawer和危险操作。
-- 已记录600/767/900断点混用、可点击div、ECharts文本替代、图标aria和reduced-motion缺口。
-- 已记录 API Key 明文文案冲突、系统设置普通用户入口冲突、桌面 Probe 双事实源问题，以及峰谷定价与远端同步的当前事实。
+- 已记录响应式断点（styles 已收敛 1500/900/600，组件内仍有 767px 遗留）、可点击div、ECharts文本替代、图标aria和reduced-motion缺口。
+- 已记录 API Key 明文文案冲突、渠道/Key/Web Search 明文导出、桌面 Probe 双事实源，以及峰谷定价与远端同步的当前事实。
+- 已记录 2026-12-05 前端重构后的路由、模块化与测试门禁事实，以及仍存缺口（无前端错误采集、无视觉回归、E2E 使用 mock API、a11y 自动化不足、chunk 预算未冻结）。
 - 已链接 [02 用户与权限](./02-users-and-permissions.md)、[05 初始化与认证](./05-initialization-and-auth.md)、[06 渠道管理](./06-channel-management.md)、[11 可观测性与计费](./11-observability-and-billing.md)。

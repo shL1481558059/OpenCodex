@@ -1,0 +1,110 @@
+name: frontend-checks
+
+# 前端质量门禁：lint / typecheck / unit+component / build 四个必过检查，
+# 以及基于 mock API server 的 Playwright 冒烟。只在前端相关路径变化时触发。
+on:
+  pull_request:
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-checks.yml"
+  push:
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-checks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: frontend
+
+jobs:
+  quality:
+    name: Lint / Typecheck / Test / Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck (src)
+        run: npm run typecheck
+
+      # e2e 与 playwright.config.ts 不在根 tsconfig 的 include 里，单独检查。
+      - name: Typecheck (e2e)
+        run: npm run typecheck:e2e
+
+      - name: Unit and component tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload build output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist/admin
+          if-no-files-found: ignore
+          retention-days: 3
+
+  e2e:
+    name: Playwright E2E smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      # playwright.config.ts 会自启动 mock API server（127.0.0.1:18099）与
+      # vite dev server（127.0.0.1:5174，VITE_BACKEND_ORIGIN 指向 mock），
+      # 不依赖真实后端，也不会占用 5173/8443。
+      - name: Run E2E smoke tests
+        run: npm run test:e2e
+        env:
+          CI: "true"
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          # 产物目录由 playwright.config.ts 指向仓库根目录 .tmp/playwright。
+          path: |
+            .tmp/playwright/report
+            .tmp/playwright/results
+          if-no-files-found: ignore
+          retention-days: 7

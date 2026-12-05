@@ -1,0 +1,73 @@
+/*
+ * 主题变量（tokens）：Element Plus 设计变量覆盖（浅色/深色）与 OpenCodex 自有 ocx-* 变量。
+ * 只放 CSS 变量；改色板/主题从这里入手。
+ */
+
+/* --- 方案 A 现代化全局变量与主题设计系统 --- */
+
+:root {
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #60a5fa;
+  --el-color-primary-light-5: #93c5fd;
+  --el-color-primary-light-7: #bfdbfe;
+  --el-color-primary-light-8: #dbeafe;
+  --el-color-primary-light-9: #eff6ff;
+  --el-color-primary-dark-2: #1d4ed8;
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #f8fafc;
+  --el-bg-color-overlay: #ffffff;
+  --el-border-color: #e2e8f0;
+  --el-border-color-light: #e2e8f0;
+  --el-border-color-lighter: #f1f5f9;
+  --el-border-color-extra-light: #f8fafc;
+  --el-fill-color: #f1f5f9;
+  --el-fill-color-light: #f8fafc;
+  --el-fill-color-lighter: #f8fafc;
+  --el-fill-color-blank: #ffffff;
+  --el-text-color-primary: #0f172a;
+  --el-text-color-regular: #334155;
+  --el-text-color-secondary: #64748b;
+  --el-text-color-placeholder: #94a3b8;
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-border-radius-round: 20px;
+  --ocx-header-bg: #ffffff;
+  --ocx-header-border: #e2e8f0;
+  --ocx-aside-bg: #ffffff;
+  --ocx-aside-border: #e2e8f0;
+  --ocx-main-bg: #f8fafc;
+  --ocx-panel-bg: #ffffff;
+  --ocx-card-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05);
+}
+
+html.dark {
+  --el-color-primary: #38bdf8;
+  --el-color-primary-light-3: #7dd3fc;
+  --el-color-primary-light-5: #bae6fd;
+  --el-color-primary-light-7: #e0f2fe;
+  --el-color-primary-light-8: rgba(56, 189, 248, 0.2);
+  --el-color-primary-light-9: rgba(56, 189, 248, 0.12);
+  --el-color-primary-dark-2: #0284c7;
+  --el-bg-color: #14171f;
+  --el-bg-color-page: #0d0f14;
+  --el-bg-color-overlay: #181c24;
+  --el-border-color: rgba(255, 255, 255, 0.12);
+  --el-border-color-light: rgba(255, 255, 255, 0.09);
+  --el-border-color-lighter: rgba(255, 255, 255, 0.06);
+  --el-border-color-extra-light: rgba(255, 255, 255, 0.04);
+  --el-fill-color: rgba(255, 255, 255, 0.08);
+  --el-fill-color-light: rgba(255, 255, 255, 0.05);
+  --el-fill-color-lighter: rgba(255, 255, 255, 0.03);
+  --el-fill-color-blank: #14171f;
+  --el-text-color-primary: #f8fafc;
+  --el-text-color-regular: #cbd5e1;
+  --el-text-color-secondary: #94a3b8;
+  --el-text-color-placeholder: #64748b;
+  --ocx-header-bg: #13161c;
+  --ocx-header-border: rgba(255, 255, 255, 0.08);
+  --ocx-aside-bg: #13161c;
+  --ocx-aside-border: rgba(255, 255, 255, 0.08);
+  --ocx-main-bg: #0d0f14;
+  --ocx-panel-bg: #14171f;
+  --ocx-card-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+}

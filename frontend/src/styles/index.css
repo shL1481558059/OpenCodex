@@ -1,0 +1,18 @@
+/*
+ * 全局样式入口（唯一入口，bootstrap 只 import 本文件）。
+ *
+ * @import 顺序 = 级联顺序，与拆分前的单文件顺序一致：
+ *   tokens -> base -> shell -> logs -> overlays -> settings -> channels -> access-keys -> web-search -> responsive
+ * 各文件的媒体查询（1500px / 900px / 600px）跟随其归属模块，跨模块的 Element Plus 移动端规则集中在 responsive.css。
+ * 调整 @import 顺序或把规则挪到别的文件前，请确认级联与视觉无回归。
+ */
+@import "./tokens.css";
+@import "./base.css";
+@import "./shell.css";
+@import "./logs.css";
+@import "./overlays.css";
+@import "./settings.css";
+@import "./channels.css";
+@import "./access-keys.css";
+@import "./web-search.css";
+@import "./responsive.css";

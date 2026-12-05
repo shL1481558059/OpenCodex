@@ -2,7 +2,7 @@
 
 > 需求前缀：`REQ-OBS`  
 > 代码基线：`main@235da3f4`  
-> 最后核对日期：2026-09-30  
+> 最后核对日期：2026-12-05（前端重构与前端测试实测；后端测试基线未重跑）  
 > 目标：让每次代理请求可被定位、解释、统计和估算成本，并把正文存储、脱敏与访问控制的现状和差距写在明面
 
 ## 1. 观测目标
@@ -81,7 +81,7 @@ OCR 缓存命中不写 `ocr` 日志：`ProxyOcrService` 只在非命中路径写
 
 管理台渠道连接测试生成 `request_type=diagnostic` 顶层日志：
 
-- 该日志没有访问 Key（`ApiKeyId` 为空）；日志列表在 `request_type=diagnostic` 时把 Key 名称列固定显示为“连接测试”（`Logs.vue` 的 `formatApiKeyName`、`formatRequestType`）；
+- 该日志没有访问 Key（`ApiKeyId` 为空）；日志列表在 `request_type=diagnostic` 时把 Key 名称列固定显示为“连接测试”（`modules/logs/state/logFormat.ts` 的 `formatApiKeyName`、`formatRequestType`）；
 - 默认列表口径保留 diagnostic 日志，统计与最近错误流默认排除（`ObservabilityService.LogTypeFilterScope`）；
 - 记录渠道配置、转换后请求、上游响应与错误；上游 API Key 与敏感 Header 按原文入库（见 §8）；
 - 流式完成事件 `channel_test.completed` 发给浏览器时会把敏感键的值替换为 `...`；该替换只作用于 SSE 事件，不影响落库内容（`ChannelDiagnosticsService.RedactObject`）。
@@ -141,7 +141,7 @@ TTFT 不等同第一条空 SSE 行或连接建立时间。不同协议必须使�
 
 当前实体没有逐行或事件级流式时序字段：历史 `StreamLinesJson` 槽位、`RequestLogStreamLines` 与 `RequestLogDetails.StreamTimingsJson` 已随内容寻址迁移删除（`WriteLog_DoesNotPersistDetailedStreamTimings`）。流式失败只把终止原因与最后一行数据写入 `Error`，形如 `错误文本｜终止:<原因>｜最后SSE:<最后一行 data>`。
 
-TPS 是前端按日志字段计算的派生值，不落库：端到端输出速度 = `OutputTokens / (DurationMs / 1000)`；生成速度 = `OutputTokens / ((DurationMs - TtftMs) / 1000)`，只在 `TtftMs` 有效且小于总耗时时可算（`frontend/src/logTps.js`）。日志列表的“输出速度”列与详情页同时展示这两个口径。
+TPS 是前端按日志字段计算的派生值，不落库：端到端输出速度 = `OutputTokens / (DurationMs / 1000)`；生成速度 = `OutputTokens / ((DurationMs - TtftMs) / 1000)`，只在 `TtftMs` 有效且小于总耗时时可算（`frontend/src/modules/logs/state/logTps.js`）。日志列表的“输出速度”列与详情页同时展示这两个口径。
 
 ### 3.3 Usage 和成本字段
 
@@ -267,7 +267,7 @@ flowchart LR
 - OCR 元数据与 Web Search 详情（若存在）；
 - 复制和关联日志跳转。
 
-列表与详情都返回可空的 `pricing_phase`（读 `RequestLogs.PricingPhase` 列），但都不返回 `PricingSnapshotJson` 或 `phase_source`。`Logs.vue` 在成本列（桌面表格与移动端卡片）用与“流/非流”相同的小胶囊标出“谷”（`off_peak`，success）或“峰”（`peak`，warning），null 不显示；详情在“成本”旁展示“计费时段”，null 显示“—”。
+列表与详情都返回可空的 `pricing_phase`（读 `RequestLogs.PricingPhase` 列），但都不返回 `PricingSnapshotJson` 或 `phase_source`。`modules/logs/views/LogsView.vue` 在成本列（桌面表格与移动端卡片）用与“流/非流”相同的小胶囊标出“谷”（`off_peak`，success）或“峰”（`peak`，warning），null 不显示；详情在“成本”旁展示“计费时段”，null 显示“—”。
 
 列表与详情同样返回可空的 `upstream_response_model`。桌面模型列和移动卡片在「入站」「上游」下增加「响应」，与上游模型相同也显示，空值显示「—」；详情字段为「上游响应模型」。投影只读该列，不加载上游响应正文。
 
@@ -478,7 +478,7 @@ flowchart LR
 
 `REQ-OBS-021`（MUST，CURRENT）：峰谷分时定价必须按请求进入网关的时刻判定时段，峰价与谷价都使用绝对单价，并把判定依据写入价格快照。价格计划带 IANA 时区与规范化谷段窗口（上限 24 条按输入条数计，跨午夜按起始日拆分，拆分后可能翻倍）；每个请求只判定一次时段，所有计费项共用；未开启峰谷的计费项在谷段仍按峰价；快照写入 `pricing_phase`、`phase_source`、`billing_instant`、`time_zone`、`matched_window` 与 `rules[].applied_phase`。验收：`ModelCatalogServiceTests.PricingSnapshotRecordsPhaseDetails`、`OffPeakWindowSwitchesUnitPrice`、`OffPeakWindowUsesHalfOpenBoundaries`、`CrossMidnightWindowFollowsStartDayWeekdays`、`TimeZoneDecidesPricingPhase`、`TieredOffPeakUsesOffPeakTiers`、`TieredTokensSelectsTierByContextWindow`、`PricingCacheDoesNotFreezePricingPhase`、`UnresolvableTimeZoneFallsBackToPeakPrice`。
 
-`REQ-OBS-022`（SHOULD，PARTIAL）：日志详情页与详情接口应展示计费时段（`pricing_phase`/`phase_source`）与价格快照，便于按账单解释单次请求。已实现：`RequestLogs.PricingPhase` 列，列表与详情返回 `pricing_phase`，`Logs.vue` 成本列与详情展示峰/谷胶囊；`ObservabilityServiceTests.LogsPage_ProjectionDoesNotReadPricingSnapshotJson` 断言列表/详情查询读取 `PricingPhase` 而不读取 `PricingSnapshotJson`，`ProxyLogServiceTests.CompletedLog_PersistsPricingPhase`、`PricingPhaseForRequestLog_OnlyRecordsPlansWithPeakOffPeak` 覆盖写入映射，`ObservabilityServiceTests.LogResponses_SerializePricingPhaseAsNullableSnakeCase` 覆盖响应字段。仍为 TBD：`phase_source`、时区、命中窗口与完整价格快照的展示。
+`REQ-OBS-022`（SHOULD，PARTIAL）：日志详情页与详情接口应展示计费时段（`pricing_phase`/`phase_source`）与价格快照，便于按账单解释单次请求。已实现：`RequestLogs.PricingPhase` 列，列表与详情返回 `pricing_phase`，`modules/logs/views/LogsView.vue` 成本列与详情展示峰/谷胶囊；`ObservabilityServiceTests.LogsPage_ProjectionDoesNotReadPricingSnapshotJson` 断言列表/详情查询读取 `PricingPhase` 而不读取 `PricingSnapshotJson`，`ProxyLogServiceTests.CompletedLog_PersistsPricingPhase`、`PricingPhaseForRequestLog_OnlyRecordsPlansWithPeakOffPeak` 覆盖写入映射，`ObservabilityServiceTests.LogResponses_SerializePricingPhaseAsNullableSnakeCase` 覆盖响应字段。仍为 TBD：`phase_source`、时区、命中窗口与完整价格快照的展示。
 
 `REQ-OBS-023`（SHOULD，TBD）：应提供只读价格试算端点（按模型 + 用量 + 时刻返回命中计划、峰谷判定与分项金额）。当前 `ModelCatalogController` 只有模型目录、导入导出与同步路由，没有试算接口，也没有对应页面；只能通过真实请求后查看落账快照或直接调用 `ModelCatalogService.CalculateCostAsync`。
 
@@ -501,10 +501,10 @@ flowchart LR
 | 内容实体 | `OpenCodex.Domain/Domain/LogContent.cs` |
 | 内容寻址迁移 | `OpenCodex.Data/Migrations/SqliteMigrations/20260810233458_ContentAddressedLogs.cs`、`OpenCodex.Data/Migrations/PostgresMigrations/20260810233510_ContentAddressedLogs.cs` |
 | 峰谷迁移 | `OpenCodex.Data/Migrations/SqliteMigrations/20260827065350_PricingPeakOffPeak.cs`、`OpenCodex.Data/Migrations/PostgresMigrations/20260827065604_PricingPeakOffPeak.cs` |
-| 仪表盘 | `frontend/src/Dashboard.vue` |
-| 日志页面 | `frontend/src/Logs.vue`、`frontend/src/logTps.js` |
-| 实时客户端 | `frontend/src/api/sseClient.js` |
+| 仪表盘 | `frontend/src/modules/dashboard/views/DashboardView.vue` |
+| 日志页面 | `frontend/src/modules/logs/views/LogsView.vue`、`frontend/src/modules/logs/state/logTps.js` |
+| 实时客户端 | `frontend/src/shared/realtime/sseClient.js` |
 | 定价与成本解析 | `OpenCodex.Core/Services/ModelCatalogService.cs` |
 | 峰谷窗口与快照 | `OpenCodex.CoreBase/Domain/Models/ModelPricingCalculation.cs`（`PricingWindowCalendar`、`ModelPricingSnapshot`） |
-| 价格页面 | `frontend/src/ModelCatalog.vue`、`frontend/src/Channels.vue`、`frontend/src/pricingOffPeak.js` |
-| 测试 | `ObservabilityServiceTests.cs`、`ObservabilityControllerTests.cs`、`ObservabilityDiagnosticLogFilterTests.cs`、`LogContentCodecTests.cs`、`LogContentStoreTests.cs`、`ProxyLogServiceTests.cs`、`RealtimeStreamServiceTests.cs`、`StreamLineLogCleanupServiceTests.cs`、`ChannelDiagnosticsLogTests.cs`、`ModelCatalogServiceTests.cs`、`logTps.test.js`、`pricingOffPeak.test.js`、`sseClient.test.js` |
+| 价格页面 | `frontend/src/modules/model-catalog/views/ModelCatalogView.vue`、`frontend/src/modules/channels/views/ChannelsView.vue`、`frontend/src/modules/model-catalog/state/pricingOffPeak.js` |
+| 测试 | `ObservabilityServiceTests.cs`、`ObservabilityControllerTests.cs`、`ObservabilityDiagnosticLogFilterTests.cs`、`LogContentCodecTests.cs`、`LogContentStoreTests.cs`、`ProxyLogServiceTests.cs`、`RealtimeStreamServiceTests.cs`、`StreamLineLogCleanupServiceTests.cs`、`ChannelDiagnosticsLogTests.cs`、`ModelCatalogServiceTests.cs`、`modules/logs/state/logTps.test.js`、`modules/model-catalog/state/pricingOffPeak.test.js`、`shared/realtime/sseClient.test.js` |

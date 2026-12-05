@@ -2,7 +2,7 @@
 
 > 文档类型：PRD 需求—页面—接口—数据—源码—测试追踪矩阵  
 > 代码基线：`main@235da3f4`  
-> 生成日期：2026-08-17（最后核对：2026-09-30）  
+> 生成日期：2026-08-17（最后核对：2026-12-05；前端重构与前端测试实测）  
 > 适用范围：`prd/README.md` 与 `prd/01`～`19`  
 > 状态说明：本索引证明需求已被文档化和定位；标记为 GAP/TBD 的需求仍需实现或决策，不代表当前代码已经满足
 
@@ -32,13 +32,13 @@
 | `REQ-RTE` | [路由与可靠性](07-routing-and-reliability.md) | 28 | /models 与三协议代理入口 | ProxyRoute/Capacity/CircuitBreaker/Affinity/Failover；相关单元与集成测试 |
 | `REQ-PRT` | [协议转换](08-protocol-conversion.md) | 31 | Responses、Chat、Messages 的 3×3 请求/响应/SSE | ProtocolConverter；SseStreamConverter；ProtocolConversionMatrixTests |
 | `REQ-SPC` | [特殊流程](09-tools-multimodal-and-special-flows.md) | 26 | /web-search、/images/*（GAP）、三协议代理、system-settings | Tool/MCP/WebSearch/Image/OCR/Probe 源码；专项测试 |
-| `REQ-UI` | [管理台](10-admin-console.md) | 53 | /admin/ 全部页面与管理 API | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
+| `REQ-UI` | [管理台](10-admin-console.md) | 53 | /admin/ 全部页面与管理 API | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
 | `REQ-OBS` | [可观测性与计费](11-observability-and-billing.md) | 24 | /logs、/stats、实时 SSE；Dashboard/Logs/ModelCatalog | Observability/ProxyLog/LogContent/ModelCatalog；日志与统计测试 |
 | `REQ-CFG` | [配置](12-configuration.md) | 29 | 环境变量、system-settings、渠道配置、Compose/Tauri | RuntimeSettingsProvider；DesktopSystemSettingsStore；配置/设置测试 |
 | `REQ-NFR` | [非功能要求](13-non-functional-requirements.md) | 37 | 性能、可靠性、安全、兼容性、可维护性 | 跨模块源码；压测/故障注入/安全测试与当前缺口 |
 | `REQ-MIG` | [数据与迁移](14-data-and-migrations.md) | 37 | SQLite/PostgreSQL、启动迁移、备份恢复 | DbContext；Migrations；DatabaseInitializer；双库迁移测试 |
 | `REQ-REL` | [部署与发布](15-deployment-and-release.md) | 23 | Docker、远程部署、Tauri、GitHub Actions | Dockerfile；Compose；scripts；workflow；发布冒烟 |
-| `REQ-TST` | [测试与验收](16-testing-and-acceptance.md) | 22 | 单元、集成、E2E、性能、发布门禁 | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
+| `REQ-TST` | [测试与验收](16-testing-and-acceptance.md) | 22 | 单元、集成、E2E、性能、发布门禁 | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
 | `REQ-RSK` | [风险与决策](17-known-limitations-and-risks.md) | 20 | 安全、数据、功能、运维、文档漂移 | 风险证据文件；修复验证或书面接受记录 |
 | `REQ-MA` | [多代理模拟](19-multi-agent-simulation.md) | 37 | /v1/responses 多代理运行器、WebSocket 注入、协作函数 | MultiAgentResponseService；MultiAgentRuntime；MultiAgent 测试 |
 
@@ -215,18 +215,18 @@
 
 | 页面/状态 | 角色 | API | 主要源码 | 核心需求/测试 |
 |---|---|---|---|---|
-| 加载与初始化失败 | 全部 | `/setup/status`、`/session` | App.vue | REQ-UI/REQ-AUTH；重试和错误态 E2E |
-| 首次初始化 | 未初始化 | `/setup` | Setup.vue | 账号、访问模式、端口、Probe、Tauri 重启 |
-| 登录 | 用户 | `/login` | Login.vue | 表单、停用、失败、会话恢复 |
-| 全局框架/导航 | 登录用户 | `/session`、`/logout` | App.vue、style.css | 角色菜单、无 Router、移动 Drawer |
-| 仪表盘 | 普通/超管 | `/stats`、实时 SSE、日志详情 | Dashboard.vue | 图表、时间、自动刷新、实时错误 |
-| 渠道配置 | 普通/超管 | `/channels*`、诊断、模型覆盖 | Channels.vue | CRUD、归并、批量、测试、定价 |
-| API Key | 普通/超管 | `/api-keys*`、`/users` | AccessKeys.vue | 创建、复制、启停、导入导出和秘密冲突 |
-| 用户管理 | 超管 | `/users*` | Users.vue | 创建、停用、重置、删除和保护规则 |
-| Web Search | 超管 | `/web-search*` | WebSearch.vue | 模式、Key、用量、测试和失败回滚 |
-| 模型信息 | 超管 | `/model-providers*`、`/model-infos*`、`/model-catalog/export`、`/model-catalog/import` | ModelCatalog.vue | 筛选、供应商、模型、定价、停用、导入导出 |
-| 系统设置 | 超管 | `/system-settings` | SystemSettings.vue、tauriBackend.js | LAN、端口、Probe、重启 |
-| 请求日志 | 普通/超管 | `/logs*`、`/stats` | Logs.vue | 快捷/高级筛选、分页、详情、SSE、清空 |
+| 加载与初始化失败 | 全部 | `/setup/status`、`/session` | `app/bootstrap.ts`、`app/router/guards.ts`、`app/views/InitErrorView.vue` | REQ-UI/REQ-AUTH；重试和错误态 E2E |
+| 首次初始化 | 未初始化 | `/setup` | `modules/auth/views/SetupView.vue` | 账号、访问模式、端口、Probe、Tauri 重启 |
+| 登录 | 用户 | `/login` | `modules/auth/views/LoginView.vue` | 表单、停用、失败、会话恢复 |
+| 全局框架/导航 | 登录用户 | `/session`、`/logout` | `app/layouts/AdminLayout.vue`、`app/router/routes.ts` | 路由（history，base /admin/）、meta 菜单/权限、移动 Drawer |
+| 仪表盘 | 普通/超管 | `/stats`、实时 SSE、日志详情 | `modules/dashboard/views/DashboardView.vue` | 图表、时间、自动刷新、实时错误 |
+| 渠道配置 | 普通/超管 | `/channels*`、诊断、模型覆盖 | `modules/channels/views/ChannelsView.vue` | CRUD、归并、批量、测试、定价 |
+| API Key | 普通/超管 | `/api-keys*`、`/users` | `modules/access-keys/views/AccessKeysView.vue` | 创建、复制、启停、导入导出和秘密冲突 |
+| 用户管理 | 超管 | `/users*` | `modules/users/views/UsersView.vue` | 创建、停用、重置、删除和保护规则 |
+| Web Search | 超管 | `/web-search*` | `modules/web-search/views/WebSearchView.vue` | 模式、Key、用量、测试和失败回滚 |
+| 模型信息 | 超管 | `/model-providers*`、`/model-infos*`、`/model-catalog/export`、`/model-catalog/import` | `modules/model-catalog/views/ModelCatalogView.vue` | 筛选、供应商、模型、定价、停用、导入导出 |
+| 系统设置 | 普通用户（仅图片识别）/超管 | `/system-settings`、`/system-settings/proxy-settings`、`/system-settings/vision-transfer*` | `modules/system-settings/views/SystemSettingsView.vue`、`shared/platform/tauriBackend.ts` | LAN、端口、Probe、重启；普通用户仅图片识别 |
+| 请求日志 | 普通/超管 | `/logs*`、`/stats` | `modules/logs/views/LogsView.vue` | 快捷/高级筛选、分页、详情、SSE、清空 |
 
 ## 6. 数据实体追踪
 
@@ -292,10 +292,10 @@
 | 浅层 health | SYS、NFR、REL、RSK | 独立 readiness、部署等待和故障测试 |
 | 自动迁移回滚 | MIG、REL、RSK | 备份恢复、兼容窗口、唯一迁移执行者 |
 | 日志保留和配额 | DAT、OBS、NFR、MIG、RSK | 配置、清理、告警、恢复和合规验收 |
-| PR CI 门禁 | NFR、REL、TST、RSK | PR workflow 全部质量步骤 |
+| PR CI 门禁 | NFR、REL、TST、RSK | 前端已有 `frontend-checks.yml`；后端/Rust/迁移/安全 PR 门禁仍需补齐 |
 | 桌面签名/CSP/DevTools | UI、NFR、REL、RSK | 正式配置、签名、公证、安装测试 |
 | Web Search 内置工具集成 | SPC、TST | 真实 HTTP/Tavily fake server 多轮测试 |
-| 前端标准测试与 E2E | UI、NFR、TST | npm test、浏览器矩阵和移动 E2E |
+| 前端标准测试与真实后端 E2E | UI、NFR、TST | 已有 `npm test`（node:test + Vitest）与 mock API Playwright 冒烟；仍需真实后端、移动矩阵与视觉/a11y 回归证据 |
 | SLA/RPO/RTO/容量 | OV、SYS、NFR、MIG、REL | 批准指标和可复现基准/演练 |
 | 日志原样持久化认证与图片秘密 | OBS、NFR、MIG、RSK | 安全日志副本、受保护原始槽位、脱敏回归、访问审计和加密策略 |
 
@@ -522,59 +522,59 @@
 | `REQ-SPC-024` | MUST | 搜索时限、输出预算与重放保护 | [特殊流程](09-tools-multimodal-and-special-flows.md) | Tool/MCP/WebSearch/Image/OCR/Probe 源码；专项测试 |
 | `REQ-SPC-025` | MUST | OCR 触发条件与缓存、失败记忆 | [特殊流程](09-tools-multimodal-and-special-flows.md) | Tool/MCP/WebSearch/Image/OCR/Probe 源码；专项测试 |
 | `REQ-SPC-026` | MUST | Probe 配置来源与日志原因字段 | [特殊流程](09-tools-multimodal-and-special-flows.md) | Tool/MCP/WebSearch/Image/OCR/Probe 源码；专项测试 |
-| `REQ-UI-001` | MUST | 管理台入口稳定 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-002` | MUST | 启动状态互斥且无闪屏 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-003` | MUST | 每个业务页面拥有稳定路由 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-004` | MUST | 路由级权限保护 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-005` | MUST | 安全恢复页面状态 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-006` | MUST | 未保存变更保护 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-007` | MUST | 应用外壳角色与身份清晰 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-008` | SHOULD | 侧栏偏好持久化 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-009` | MUST | 移动菜单可靠 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-010` | MUST | 异步页面有加载和错误占位 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-011` | MUST | 统一API错误对象 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-012` | MUST | 全局401处理 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-013` | MUST | 全局403处理 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-014` | MUST | 请求取消与竞态保护 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-015` | MUST | 加载态不破坏上下文 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-016` | MUST | 空态与错误态分离 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-017` | SHOULD | 数据新鲜度可见 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-018` | MUST | 字段级校验 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-019` | MUST | 并发冲突保护 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-020` | MUST | 仪表盘核心指标完整 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-021` | MUST | 实时区域独立降级 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-022` | MUST | 仪表盘图表可访问 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-023` | MUST | 渠道列表功能等价 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-024` | MUST | 渠道编辑草稿安全 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-025` | MUST | 渠道批量与测试流程可控 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-026` | MUST | API Key页面使用单一明文策略 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-027` | MUST | 用户生命周期交互说明影响 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-028` | MUST | Web Search即时变更可恢复 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-029` | MUST | 模型信息编辑可验证 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-030` | MUST | 系统设置保存和重启闭环 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-031` | MUST | 日志筛选可分享且可回滚 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-032` | MUST | 日志列表桌面移动等价 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-033` | MUST | 日志详情安全展示 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-034` | MUST | 关联日志导航可返回 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-035` | MUST | 导入前预览和冲突确认 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-036` | MUST | 敏感导出受控 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-037` | MUST | 危险操作分级确认 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-038` | MUST | 统一响应式策略 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-039` | MUST | 移动端核心功能等价 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-040` | MUST | 键盘与焦点管理 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-041` | MUST | 动态状态可被辅助技术感知 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-042` | MUST | 图表与复杂数据等价表达 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-043` | SHOULD | 减少动态效果 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-044` | MUST | 页面性能预算 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-045` | MUST | 前端自动化测试门禁 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-046` | SHOULD | 前端可观测性 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-047` | MUST | 渠道实时状态与诊断接口契约一致 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-048` | MUST | 渠道级模型覆盖能力边界明确 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-049` | MUST | 模型生命周期与批量删除两段式一致 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-050` | MUST | 峰谷计费配置与价格展示一致 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-051` | MUST | 系统设置按角色和生效范围隔离 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-052` | MUST | 日志实时刷新与详情内容完整 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
-| `REQ-UI-053` | MUST | 管理 API 分层完成迁移 | [管理台](10-admin-console.md) | frontend/src；管理控制器；前端状态测试与 E2E 缺口 |
+| `REQ-UI-001` | MUST | 管理台入口稳定 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-002` | MUST | 启动状态互斥且无闪屏 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-003` | MUST | 每个业务页面拥有稳定路由 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-004` | MUST | 路由级权限保护 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-005` | MUST | 安全恢复页面状态 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-006` | MUST | 未保存变更保护 | [管理台](10-admin-console.md) | `shared/composables/useUnsavedChanges.ts` + 六模块（公共路由放行、注销前统一确认）；`useUnsavedChanges.spec.ts`、`e2e/unsaved-changes.spec.ts`（3 用例）；真实后端/视觉/a11y 回归仍缺 |
+| `REQ-UI-007` | MUST | 应用外壳角色与身份清晰 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-008` | SHOULD | 侧栏偏好持久化 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-009` | MUST | 移动菜单可靠 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-010` | MUST | 异步页面有加载和错误占位 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-011` | MUST | 统一API错误对象 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-012` | MUST | 全局401处理 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-013` | MUST | 全局403处理 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-014` | MUST | 请求取消与竞态保护 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-015` | MUST | 加载态不破坏上下文 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-016` | MUST | 空态与错误态分离 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-017` | SHOULD | 数据新鲜度可见 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-018` | MUST | 字段级校验 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-019` | MUST | 并发冲突保护 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-020` | MUST | 仪表盘核心指标完整 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-021` | MUST | 实时区域独立降级 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-022` | MUST | 仪表盘图表可访问 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-023` | MUST | 渠道列表功能等价 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-024` | MUST | 渠道编辑草稿安全 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-025` | MUST | 渠道批量与测试流程可控 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-026` | MUST | API Key页面使用单一明文策略 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-027` | MUST | 用户生命周期交互说明影响 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-028` | MUST | Web Search即时变更可恢复 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-029` | MUST | 模型信息编辑可验证 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-030` | MUST | 系统设置保存和重启闭环 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-031` | MUST | 日志筛选可分享且可回滚 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-032` | MUST | 日志列表桌面移动等价 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-033` | MUST | 日志详情安全展示 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-034` | MUST | 关联日志导航可返回 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-035` | MUST | 导入前预览和冲突确认 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-036` | MUST | 敏感导出受控 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-037` | MUST | 危险操作分级确认 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-038` | MUST | 统一响应式策略 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-039` | MUST | 移动端核心功能等价 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-040` | MUST | 键盘与焦点管理 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-041` | MUST | 动态状态可被辅助技术感知 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-042` | MUST | 图表与复杂数据等价表达 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-043` | SHOULD | 减少动态效果 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-044` | MUST | 页面性能预算 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-045` | MUST | 前端自动化测试门禁 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-046` | SHOULD | 前端可观测性 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-047` | MUST | 渠道实时状态与诊断接口契约一致 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-048` | MUST | 渠道级模型覆盖能力边界明确 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-049` | MUST | 模型生命周期与批量删除两段式一致 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-050` | MUST | 峰谷计费配置与价格展示一致 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-051` | MUST | 系统设置按角色和生效范围隔离 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-052` | MUST | 日志实时刷新与详情内容完整 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
+| `REQ-UI-053` | MUST | 管理 API 分层完成迁移 | [管理台](10-admin-console.md) | frontend/src；管理控制器；node:test/Vitest/Playwright 门禁（真实后端/视觉/a11y 回归仍缺） |
 | `REQ-OBS-001` | MUST | 当上游提供可解析 Usage 时，系统必须在主请求日志中保存统一字段；无法解析时必须标明缺失原因，不得用 0 冒充真实零用量。 | [可观测性与计费](11-observability-and-billing.md) | Observability/ProxyLog/LogContent/ModelPricing；日志与统计测试 |
 | `REQ-OBS-002` | MUST | 成本计算必须基于请求完成时的定价快照，且能追溯到计费项、模式、单位价格和输入用量。 | [可观测性与计费](11-observability-and-billing.md) | Observability/ProxyLog/LogContent/ModelPricing；日志与统计测试 |
 | `REQ-OBS-003` | MUST | 详细正文的保存、读取、删除和重组必须保持引用完整性，任何损坏不得静默返回错误正文。 | [可观测性与计费](11-observability-and-billing.md) | Observability/ProxyLog/LogContent/ModelPricing；日志与统计测试 |
@@ -725,28 +725,28 @@
 | `REQ-REL-021` | MUST | 容器日志必须使用 json-file 驱动并通过 `DOCKER_LOG_MAX_SIZE`/`DOCKER_LOG_MAX_FILE` 控制轮转。 | [部署与发布](15-deployment-and-release.md) | Dockerfile；Compose；scripts；workflow；发布冒烟 |
 | `REQ-REL-022` | MUST | dev 环境自动部署必须使用 CI 产出的不可变镜像 tag，并在切换后通过容器健康检查。 | [部署与发布](15-deployment-and-release.md) | Dockerfile；Compose；scripts；workflow；发布冒烟 |
 | `REQ-REL-023` | MUST | 桌面构建必须提交 `src-tauri/Cargo.lock` 并使用固定 Rust 工具链，保证 tag 可复现。 | [部署与发布](15-deployment-and-release.md) | Dockerfile；Compose；scripts；workflow；发布冒烟 |
-| `REQ-TST-001` | MUST | 每个管理接口必须至少有未登录、普通用户和超级管理员三类授权测试；每个租户资源接口必须有跨用户 ID 越权测试。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-002` | MUST | 协议矩阵测试必须明确区分同协议透传和六个跨协议方向，不能用单一 happy path 代表全部兼容性。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-003` | MUST | 每个数据库迁移必须在 SQLite 和 PostgreSQL 中从上一正式版本真实升级，并验证应用启动、读写和回滚/恢复路径。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-004` | MUST | 可靠性需求必须通过故障注入证明，而不是只用 Fake 返回预设状态码。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-005` | MUST | 前端测试提供标准 npm script 并在 CI 执行 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-006` | MUST | 普通 PR 自动运行质量门禁 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-007` | MUST | 九个协议方向覆盖流式和非流式 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-008` | MUST | Redis 可用/不可用和多实例行为均测试 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-009` | MUST | Images 真实生产依赖通过启动集成测试 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-010` | MUST | Web Search 内置工具具备完整集成测试 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-011` | MUST | 移动端关键管理流程具备 E2E | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-012` | MUST | 桌面三平台完成安装冒烟 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-013` | MUST | 所有安全边界有负向测试 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-014` | SHOULD | 采集代码覆盖率并设关键模块门槛 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-015` | SHOULD | 建立性能基线和自动回归比较 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-016` | MUST | 每个 MUST 需求在追踪索引中有测试证据或缺口状态 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-017` | MUST | `ContentAddressedLogs` 必须以非空旧库验证 Up/Down 数据影响，任何预期数据丢弃都需显式验收 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-018` | MUST | 手工测试和数据采集脚本必须与当前认证、数据库 Schema、部署形态和依赖声明同步，否则从验收证据中排除 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-019` | MUST | PostgreSQL 端到端测试（真实实例或 Testcontainers）覆盖迁移、约束、日志与仓储。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-020` | MUST | 超大 SSE 日志详情具备性能/内存验收用例，覆盖分段读取与整体渲染边界。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-021` | MUST | 工具 schema `$ref` 展开的节点预算与深度降级分支具备直接用例。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
-| `REQ-TST-022` | MUST | 管理台浏览器 E2E 基线（初始化、登录、渠道、Key、日志）纳入 CI。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端测试；CI；测试缺口 |
+| `REQ-TST-001` | MUST | 每个管理接口必须至少有未登录、普通用户和超级管理员三类授权测试；每个租户资源接口必须有跨用户 ID 越权测试。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-002` | MUST | 协议矩阵测试必须明确区分同协议透传和六个跨协议方向，不能用单一 happy path 代表全部兼容性。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-003` | MUST | 每个数据库迁移必须在 SQLite 和 PostgreSQL 中从上一正式版本真实升级，并验证应用启动、读写和回滚/恢复路径。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-004` | MUST | 可靠性需求必须通过故障注入证明，而不是只用 Fake 返回预设状态码。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-005` | MUST | 前端测试提供标准 npm script 并在 CI 执行 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-006` | MUST | 普通 PR 自动运行质量门禁 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-007` | MUST | 九个协议方向覆盖流式和非流式 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-008` | MUST | Redis 可用/不可用和多实例行为均测试 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-009` | MUST | Images 真实生产依赖通过启动集成测试 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-010` | MUST | Web Search 内置工具具备完整集成测试 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-011` | MUST | 移动端关键管理流程具备 E2E | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-012` | MUST | 桌面三平台完成安装冒烟 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-013` | MUST | 所有安全边界有负向测试 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-014` | SHOULD | 采集代码覆盖率并设关键模块门槛 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-015` | SHOULD | 建立性能基线和自动回归比较 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-016` | MUST | 每个 MUST 需求在追踪索引中有测试证据或缺口状态 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-017` | MUST | `ContentAddressedLogs` 必须以非空旧库验证 Up/Down 数据影响，任何预期数据丢弃都需显式验收 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-018` | MUST | 手工测试和数据采集脚本必须与当前认证、数据库 Schema、部署形态和依赖声明同步，否则从验收证据中排除 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-019` | MUST | PostgreSQL 端到端测试（真实实例或 Testcontainers）覆盖迁移、约束、日志与仓储。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-020` | MUST | 超大 SSE 日志详情具备性能/内存验收用例，覆盖分段读取与整体渲染边界。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-021` | MUST | 工具 schema `$ref` 展开的节点预算与深度降级分支具备直接用例。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
+| `REQ-TST-022` | MUST | 管理台浏览器 E2E 基线（初始化、登录、渠道、Key、日志）纳入 CI。 | [测试与验收](16-testing-and-acceptance.md) | OpenCodex.Api.Tests；前端 node:test/Vitest/Playwright；CI；测试缺口 |
 | `REQ-RSK-001` | MUST | 生产配置必须从 Secret 注入随机数据库凭据； | [风险与决策](17-known-limitations-and-risks.md) | 风险证据文件；修复验证或书面接受记录 |
 | `REQ-RSK-002` | MUST | Redis 必须启用认证或置于不可被非受信主体访问的隔离网络； | [风险与决策](17-known-limitations-and-risks.md) | 风险证据文件；修复验证或书面接受记录 |
 | `REQ-RSK-003` | MUST | LAN 模式必须展示明确风险和生效地址；正式公网场景必须使用 TLS。 | [风险与决策](17-known-limitations-and-risks.md) | 风险证据文件；修复验证或书面接受记录 |

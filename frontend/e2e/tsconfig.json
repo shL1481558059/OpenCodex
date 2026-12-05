@@ -1,0 +1,11 @@
+{
+  // e2e 与 playwright.config.ts 不在根 tsconfig 的 include 范围内（根 tsconfig 只收 src/**），
+  // 这里给 Playwright 用例单独一份类型检查配置，供编辑器与 CI 使用：
+  //   npx tsc -p e2e/tsconfig.json --noEmit
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": ["./**/*.ts", "../playwright.config.ts"]
+}

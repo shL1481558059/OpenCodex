@@ -4,16 +4,41 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build"
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test && vitest run",
+    "test:unit": "node --test",
+    "test:component": "vitest run",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "lint": "eslint . --max-warnings 0",
+    "check": "npm run lint && npm run typecheck && npm run typecheck:e2e && npm test && npm run build",
+    "test:e2e": "playwright test",
+    "typecheck:e2e": "tsc -p e2e/tsconfig.json --noEmit"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
+    "@tanstack/vue-query": "^5.108.4",
     "@tauri-apps/api": "^2.11.1",
     "@vitejs/plugin-vue": "^6.0.3",
     "echarts": "^5.6.0",
     "element-plus": "^2.12.0",
+    "pinia": "^3.0.4",
     "vite": "^7.2.4",
     "vue": "^3.5.24",
-    "vue-json-pretty": "^2.6.0"
+    "vue-json-pretty": "^2.6.0",
+    "vue-router": "^4.6.5"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.61.0",
+    "@vue/test-utils": "^2.6.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-vue": "^10.13.0",
+    "globals": "^17.15.0",
+    "happy-dom": "^21.0.4",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.0"
   }
 }

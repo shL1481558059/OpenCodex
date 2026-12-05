@@ -202,12 +202,16 @@ OpenCodex 是多协议 LLM 代理与配套管理台：接收客户端 Responses�
 
 ### 8.4 管理台与 API
 
-- API 职责单一化改造已完成（批 0–8）：写操作返回单对象、列表分页、统计拆分、`/pricing` 整链删除、Auth 拆分为 Setup/Session、前端 `src/api/` 分层。
+- API 职责单一化改造已完成（批 0–8）：写操作返回单对象、列表分页、统计拆分、`/pricing` 整链删除、Auth 拆分为 Setup/Session。
+- 前端已重构为 Vue 3 + Vue Router 4（history，base `/admin/`）+ Pinia + TanStack Vue Query + TypeScript 渐进迁移（`allowJs`）：八个页面迁入 `frontend/src/modules/<domain>/{views,api,state,composables,components}`，`app/` 负责 bootstrap/router/layout/theme，`shared/` 负责 HTTP 客户端、SSE、工具与通用组件；菜单与权限由 route meta 派生，会话初始化与 401 由路由守卫和 HTTP 客户端统一处理。结构、边界与测试门禁见 [frontend/ARCHITECTURE.md](../frontend/ARCHITECTURE.md)。
 - 保留的重复端点：`/stats` 聚合与 `/stats/*/stream` 与 `/monitor/*` 并存，属于有意保留；代理入口 `/v1/*` 别名是对外兼容契约，不视为历史遗留。
-- 渠道诊断（草稿渠道连接测试）保留：以 SSE 返回 `channel_test.*` 事件，完成事件含 `channel_test.completed`，错误事件保留真实上游状态与响应原文，普通代理则对客户端统一 502。
+- 渠道诊断（草稿渠道连接测试）保留：以 SSE 返回 `channel_test.*` 事件，完成事件含 `channel_test.completed`，错误事件保留真实上游状态与响应原文，普通代理则对客户端统一 502；自定义 SSE 解析 `channelTestStream` 同时接受 LF/CRLF/CR 行结束符，跨 chunk 时保留末尾未决 CR，避免伪空行导致事件名丢失（`channel_test.error` 曾被 finalize 成 success），并有对应 `node:test` 回归用例覆盖事件名与错误终态。
+- 未保存变更保护（2026-12-05 第二、三轮修复）：`frontend/src/shared/composables/useUnsavedChanges.ts` 统一路由离开确认与 `beforeunload`；users、access-keys、web-search、model-catalog、system-settings、channels 六个模块接入，users/access-keys/web-search/model-catalog/channels 的编辑弹窗/抽屉在脏状态关闭时统一确认「放弃未保存的修改？」。第三轮补齐认证边界：`meta.public` 目标（登录/初始化/错误页）直接放行，避免注销/401 后被草稿守卫困住；`AdminLayout` 注销前经全局脏状态注册表 `confirmDiscardAllUnsavedChanges()` 确认，取消则保持登录。残留：无跨页草稿持久化、日志筛选草稿不纳入、部分无数据场景仅单测覆盖。
+- 其他近期前端修复：仪表盘 Query 缓存按账号作用域并在退出/401/切换账号时取消在途查询后清空；日志列表与统计同代次「全部成功才提交」，任一失败保留旧快照；日志连续翻页以动作代次 + 最后成功快照为基线，被取代的中间页不提交 URL、不参与回滚；HTTP 200 但 JSON 损坏时抛 `HttpError`（`INVALID_RESPONSE`）；Web Search 编辑目标 Key 消失时拒绝提交；模型目录导入进行中禁止关闭且迟到响应不污染新弹窗。
 
 ## 9. 测试与维护
 
 - 后端测试项目：`opencodex_proxy/tests/OpenCodex.Api.Tests/OpenCodex.Api.Tests.csproj`；全量结果以当前测试执行为准，另有实时流集成测试与 `ProtocolConversionMatrixTests` 覆盖 3×3 非流/SSE 组合。Responses WebSocket 入站与上游传输由 `ResponsesWebSocketClientServiceTests`、`ResponsesUpstreamTransportTests` 及多代理 WebSocket 测试验证；客户端协同模式由 `MultiAgentClientProtocolTests`、`MultiAgentClientStoreTests`、`MultiAgentClientRuntimeTests`、`MultiAgentClientResponseTests` 和 `MultiAgentClientWebSocketTests` 验证。
 - 主题入口：主编排/容量/亲和/熔断/故障转移在 `ProxyEndpointServiceTests.cs`；路由与图片能力在 `ProxyVisionRoutingTests.cs`；协议结构在 `ProtocolStructuralCompatibilityTests.cs`；流式在 `SseStreamConverterTests.cs`、三组跨协议流式专项测试与 `StreamResponseCaptureTests.cs`；SQL 治理在 `ServiceQueryGovernanceTests.cs`、`ObservabilityAggregationSqlTests.cs`；多代理用 `--filter 'FullyQualifiedName~MultiAgent'`。
+- 前端测试（2026-12-05 实测，命令在 `frontend/` 下）：`node --test` 13 文件/110 用例（含跨块 CRLF 事件名/错误终态回归）、`npx vitest run` 57 文件/440 用例、`npm run test:e2e` 15 个 Playwright 用例（mock API，含未保存变更保护与认证失效边界回归）；`npm run check` 串联 lint/typecheck/typecheck:e2e/test/build，`frontend-checks.yml` 在 `frontend/**` 变更的 PR/push 执行。E2E 仍使用 mock API，未连接真实后端。
 - 修改协议转换器时至少运行完整 3×3 非流/SSE 矩阵；修改可靠性策略时同时核对同渠道重试、故障转移、熔断三个状态集合；修改源码后同步更新本文与边界文档。

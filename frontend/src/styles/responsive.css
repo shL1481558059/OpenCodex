@@ -1,0 +1,45 @@
+/*
+ * 跨模块响应式补充（responsive，断点 600px）：移动端 Element Plus 控件字号、分页尺寸与跨模块触摸目标。
+ * 放在最后以保证覆盖 Element Plus 默认值；业务模块自身的响应式规则在各归属文件内。
+ */
+
+@media (max-width: 600px) {
+  .el-table .cell {
+    overflow-wrap: anywhere;
+  }
+
+  .toolbar-actions .el-button,
+  .drawer-footer .el-button,
+  .el-dialog__footer .el-button,
+  .settings-actions .el-button,
+  .login-wrap .el-button {
+    min-height: 44px;
+  }
+
+  .el-input__inner,
+  .el-textarea__inner,
+  .el-select__input,
+  .el-select__placeholder,
+  .el-date-editor .el-range-input,
+  .el-input-number .el-input__inner {
+    font-size: 16px;
+  }
+
+  .el-pagination {
+    max-width: 100%;
+    justify-content: center;
+  }
+
+  .el-pagination__total,
+  .el-pagination__sizes {
+    display: none;
+  }
+
+  .el-pagination button,
+  .el-pagination .el-pager li {
+    width: 44px !important;
+    min-width: 44px !important;
+    height: 44px !important;
+    line-height: 44px !important;
+  }
+}

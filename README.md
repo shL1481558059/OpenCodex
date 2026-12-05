@@ -31,6 +31,21 @@ npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173
 
 访问 `http://127.0.0.1:5173/admin/`。前端开发服务器会把浏览器里的 `/admin/login`、`/admin/channels` 等请求转发到后端真实接口 `/login`、`/channels` 等；直接调用后端 API 时不要加 `/admin` 或 `/admin/api` 前缀。
 
+管理台使用 history 路由（`/admin/dashboard`、`/admin/channels` 等），刷新或直接打开深链接由 Vite 的文档导航旁路与 .NET 的 `/admin` fallback 处理。前端目录结构与状态/测试约定见 [`frontend/ARCHITECTURE.md`](frontend/ARCHITECTURE.md)。
+
+前端质量门禁（在仓库根目录执行）：
+
+```bash
+npm run check:frontend    # lint + typecheck + 单元/组件测试 + 构建
+npm run test:frontend     # node:test（纯逻辑）+ vitest（组合式/组件）
+```
+
+E2E 冒烟使用 Playwright 自带的 mock API（不依赖本地后端），单独执行：
+
+```bash
+npm --prefix frontend run test:e2e
+```
+
 ## `.env`
 
 ```env
