@@ -118,10 +118,13 @@ export function useLogsViewState(options: LogsViewStateOptions): LogsViewState {
     () =>
       draftTimePreset.value !== appliedTimePreset.value ||
       draftIdentifierField.value !== appliedIdentifierField.value ||
-      LOG_FILTER_KEYS.some(
-        (key) =>
-          normalizeLogFilterValue(key, draftFilters[key]) !== normalizeLogFilterValue(key, appliedFilters[key])
-      )
+      LOG_FILTER_KEYS.some((key) => {
+        // 预设时间的起止值随刷新滑动，只有自定义时间属于用户输入。
+        if (draftTimePreset.value !== "custom" && (key === "created_from" || key === "created_to")) {
+          return false;
+        }
+        return normalizeLogFilterValue(key, draftFilters[key]) !== normalizeLogFilterValue(key, appliedFilters[key]);
+      })
   );
 
   const activeFilterChips = computed(() =>
@@ -189,9 +192,10 @@ export function useLogsViewState(options: LogsViewStateOptions): LogsViewState {
    */
   function refreshAppliedLogTimeRange(): void {
     if (appliedTimePreset.value === "custom") return;
-    applyLogTimePreset(appliedFilters, appliedTimePreset.value, now());
+    const currentTime = now();
+    applyLogTimePreset(appliedFilters, appliedTimePreset.value, currentTime);
     if (draftTimePreset.value === appliedTimePreset.value) {
-      applyLogTimePreset(draftFilters, draftTimePreset.value, now());
+      applyLogTimePreset(draftFilters, draftTimePreset.value, currentTime);
     }
   }
 

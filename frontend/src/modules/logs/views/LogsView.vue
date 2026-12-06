@@ -175,8 +175,8 @@
         class="log-active-filters"
         aria-live="polite"
       >
-        <span class="log-active-filters__label">已应用</span>
-        <div class="log-active-filters__list">
+        <span v-if="activeLogFilterChips.length" class="log-active-filters__label">已应用</span>
+        <div v-if="activeLogFilterChips.length" class="log-active-filters__list">
           <el-tag
             v-for="chip in activeLogFilterChips"
             :key="chip.key"

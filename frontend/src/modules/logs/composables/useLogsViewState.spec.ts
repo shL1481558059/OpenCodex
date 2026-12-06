@@ -12,7 +12,10 @@ interface Harness {
   applyFilters: ReturnType<typeof vi.fn>;
 }
 
-function createHarness(query: Record<string, unknown> = {}): { harness: Harness; scope: EffectScope } {
+function createHarness(
+  query: Record<string, unknown> = {},
+  now: () => number = () => NOW
+): { harness: Harness; scope: EffectScope } {
   const routeQuery = ref<Record<string, unknown>>(query);
   const writeQuery = vi.fn();
   const applyFilters = vi.fn(async () => true);
@@ -22,7 +25,7 @@ function createHarness(query: Record<string, unknown> = {}): { harness: Harness;
     state = useLogsViewState({
       routeQuery,
       writeQuery,
-      now: () => NOW,
+      now,
       applyFilters
     });
   });
@@ -45,6 +48,96 @@ afterEach(() => {
 });
 
 describe("useLogsViewState", () => {
+  it.each(["default", "1h", "6h", "24h", "7d"])(
+    "时间预设 %s 自动刷新时，毫秒级时钟变化不会产生未应用更改",
+    async (range) => {
+      let clock = NOW;
+      const created = createHarness({ range }, () => clock++);
+      currentScope = created.scope;
+      const { state, applyFilters } = created.harness;
+      expect(state.filtersDirty.value).toBe(false);
+      expect(state.activeFilterChips.value).toEqual([]);
+      const initialFrom = state.appliedFilters.created_from!.getTime();
+
+      for (let refresh = 0; refresh < 2; refresh++) {
+        expect(await state.refresh()).toBe(true);
+        expect(state.filtersDirty.value).toBe(false);
+        expect(state.draftFilters.created_from?.getTime()).toBe(state.appliedFilters.created_from?.getTime());
+        expect(state.draftFilters.created_to?.getTime()).toBe(state.appliedFilters.created_to?.getTime());
+      }
+
+      expect(state.appliedFilters.created_from!.getTime()).toBeGreaterThan(initialFrom);
+      expect(state.activeFilterChips.value).toEqual([]);
+      expect(applyFilters).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it("切换时间预设再切回原选项，不会把重新生成的时间戳判为未应用更改", () => {
+    let clock = NOW;
+    const created = createHarness({}, () => clock++);
+    currentScope = created.scope;
+    const { state } = created.harness;
+
+    state.draftTimePreset.value = "1h";
+    state.handleTimePresetChange("1h");
+    expect(state.filtersDirty.value).toBe(true);
+
+    state.draftTimePreset.value = "default";
+    state.handleTimePresetChange("default");
+    expect(state.filtersDirty.value).toBe(false);
+  });
+
+  it("自动刷新保留真实的筛选草稿，撤销草稿修改后恢复无更改状态", async () => {
+    let clock = NOW;
+    const created = createHarness({}, () => clock++);
+    currentScope = created.scope;
+    const { state } = created.harness;
+
+    state.draftFilters.model = "gpt-5";
+    expect(state.filtersDirty.value).toBe(true);
+    await state.refresh();
+    expect(state.filtersDirty.value).toBe(true);
+    expect(state.draftFilters.model).toBe("gpt-5");
+    expect(state.appliedFilters.model).toBe("");
+    expect(state.activeFilterChips.value).toEqual([]);
+
+    state.draftFilters.model = "";
+    expect(state.filtersDirty.value).toBe(false);
+  });
+
+  it("仅修改快捷标识字段也会提示未应用更改", () => {
+    const created = createHarness();
+    currentScope = created.scope;
+    const { state } = created.harness;
+
+    state.handleIdentifierFieldChange("conversation_key");
+    expect(state.filtersDirty.value).toBe(true);
+    state.handleIdentifierFieldChange("request_id");
+    expect(state.filtersDirty.value).toBe(false);
+  });
+
+  it.each(["created_from", "created_to"] as const)(
+    "自定义时间的 %s 修改 1 毫秒仍会提示未应用更改，刷新不覆盖草稿",
+    async (key) => {
+      const from = NOW - 60 * 60 * 1000;
+      const created = createHarness({ range: "custom", from: String(from), to: String(NOW) });
+      currentScope = created.scope;
+      const { state } = created.harness;
+      const original = state.appliedFilters[key]!.getTime();
+      expect(state.filtersDirty.value).toBe(false);
+
+      state.draftFilters[key] = new Date(original + 1);
+      expect(state.filtersDirty.value).toBe(true);
+      await state.refresh();
+      expect(state.filtersDirty.value).toBe(true);
+      expect(state.appliedFilters[key]?.getTime()).toBe(original);
+      expect(state.draftFilters[key]?.getTime()).toBe(original + 1);
+
+      state.draftFilters[key] = new Date(original);
+      expect(state.filtersDirty.value).toBe(false);
+    }
+  );
+
   it("初始化时从 URL 恢复页码、preset、快捷标识字段与筛选（刷新可回放）", () => {
     const created = createHarness({
       page: "4",
