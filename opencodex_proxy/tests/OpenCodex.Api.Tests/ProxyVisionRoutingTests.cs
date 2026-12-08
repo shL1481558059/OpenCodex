@@ -305,6 +305,44 @@ public sealed class ProxyVisionRoutingTests
     }
 
     [Fact]
+    public async Task ListRouteCandidates_ChannelAliasesPinAndSharedModelAggregates()
+    {
+        var service = CreateRouteService(
+            ChannelEntity(
+                "admin",
+                "channel-a",
+                0,
+                [
+                    ModelConfig("channel-a/gpt-6", "gpt-6"),
+                    ModelConfig("gpt-6", "gpt-6")
+                ],
+                priority: 0),
+            ChannelEntity(
+                "admin",
+                "channel-b",
+                1,
+                [
+                    ModelConfig("channel-b/gpt-6", "gpt-6"),
+                    ModelConfig("gpt-6", "gpt-6")
+                ],
+                priority: 1));
+
+        var pinnedA = await service.ListRouteCandidatesAsync("admin", "channel-a/gpt-6");
+        Assert.Single(pinnedA);
+        Assert.Equal("channel-a", pinnedA[0].Channel["name"]);
+        Assert.Equal("gpt-6", pinnedA[0].UpstreamModel);
+
+        var pinnedB = await service.ListRouteCandidatesAsync("admin", "channel-b/gpt-6");
+        Assert.Single(pinnedB);
+        Assert.Equal("channel-b", pinnedB[0].Channel["name"]);
+        Assert.Equal("gpt-6", pinnedB[0].UpstreamModel);
+
+        var aggregate = await service.ListRouteCandidatesAsync("admin", "gpt-6");
+        Assert.Equal(["channel-a", "channel-b"], aggregate.Select(route => route.Channel["name"]));
+        Assert.All(aggregate, route => Assert.Equal("gpt-6", route.UpstreamModel));
+    }
+
+    [Fact]
     public async Task ListVisionTransferRoutes_ReturnsConfiguredPrimary_IgnoringOtherVisionModels()
     {
         var primary = ChannelEntity("admin", "primary", 0, [ModelConfig("text-model", "text-upstream")]);

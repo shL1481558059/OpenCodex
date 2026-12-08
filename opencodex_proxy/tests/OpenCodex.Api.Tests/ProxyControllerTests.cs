@@ -447,7 +447,7 @@ public sealed class ProxyControllerTests
             Assert.NotNull(m["slug"]);
             return "gpt-5.5".Equals(m["slug"]);
         });
-        Assert.Equal("GPT-5.5 (template)", gpt55["display_name"]);
+        Assert.Equal("GPT-5.5 (catalog)", gpt55["display_name"]);
         Assert.Equal(1000000, gpt55["context_window"]);
         var claude = Assert.Single(codexModelsList, m =>
         {
@@ -469,6 +469,95 @@ public sealed class ProxyControllerTests
         Assert.True(regularPayload.ContainsKey("object"));
         Assert.True(regularPayload.ContainsKey("data"));
         Assert.True(regularPayload.ContainsKey("models"));
+    }
+
+    [Fact]
+    public async Task Models_ExplicitChannelAliases_ReturnStableIdsAndNames()
+    {
+        var catalogModels = new List<Dictionary<string, object?>>
+        {
+            new()
+            {
+                ["slug"] = "channel-a/gpt-6",
+                ["display_name"] = "渠道A/GPT-6",
+                ["context_window"] = 272000L
+            },
+            new()
+            {
+                ["slug"] = "channel-b/gpt-6",
+                ["display_name"] = "渠道B/GPT-6",
+                ["context_window"] = 650000L
+            },
+            new()
+            {
+                ["slug"] = "gpt-6",
+                ["display_name"] = "GPT-6",
+                ["context_window"] = 1000000L
+            }
+        };
+        var gptTemplateModels = new List<Dictionary<string, object?>>
+        {
+            new()
+            {
+                ["slug"] = "gpt-6",
+                ["display_name"] = "Official GPT-6",
+                ["context_window"] = 1200000L,
+                ["base_instructions"] = "official instructions"
+            },
+            new()
+            {
+                ["slug"] = "gpt-5.5",
+                ["display_name"] = "GPT-5.5"
+            }
+        };
+        var capabilities = new List<ProxyModelCapabilityDto>
+        {
+            new("channel-a/gpt-6", false, Guid.NewGuid(), "渠道A", "gpt-6", 0, 0),
+            new("channel-b/gpt-6", false, Guid.NewGuid(), "渠道B", "gpt-6", 1, 1),
+            new("gpt-6", false, Guid.NewGuid(), "渠道A", "gpt-6", 0, 0)
+        };
+        var expectedIds = new[] { "channel-a/gpt-6", "channel-b/gpt-6", "gpt-6" };
+        var expectedNames = new[] { "渠道A/GPT-6", "渠道B/GPT-6", "GPT-6" };
+
+        var regularController = CreateController(
+            new StubRequestBodyReader(CreateMessagesPayload(maxTokens: 4096)),
+            new StubProxyEndpointService(),
+            interceptProbeRequests: false,
+            modelCatalog: catalogModels,
+            codexModels: new StubCodexOfficialModelCatalogService(gptTemplateModels),
+            modelCapabilities: capabilities);
+        var regularAction = await regularController.Models();
+        var regularResult = Assert.IsType<ObjectResult>(regularAction);
+        var regularPayload = Assert.IsType<Dictionary<string, object?>>(regularResult.Value);
+        var data = Assert.IsType<List<object?>>(regularPayload["data"])
+            .Cast<Dictionary<string, object?>>()
+            .ToList();
+        var regularModels = Assert.IsType<List<Dictionary<string, object?>>>(regularPayload["models"]);
+        Assert.Equal(expectedIds, data.Select(model => model["id"]?.ToString()));
+        Assert.Equal(expectedNames, data.Select(model => model["display_name"]?.ToString()));
+        Assert.Equal(expectedIds, regularModels.Select(model => model["slug"]?.ToString()));
+        Assert.Equal(expectedNames, regularModels.Select(model => model["display_name"]?.ToString()));
+
+        var codexController = CreateController(
+            new StubRequestBodyReader(CreateMessagesPayload(maxTokens: 4096)),
+            new StubProxyEndpointService(),
+            interceptProbeRequests: false,
+            modelCatalog: catalogModels,
+            codexModels: new StubCodexOfficialModelCatalogService(gptTemplateModels),
+            modelCapabilities: capabilities);
+        codexController.HttpContext.Request.QueryString = QueryString.Create("client_version", "0.160.0");
+        var codexAction = await codexController.Models();
+        var codexResult = Assert.IsType<ObjectResult>(codexAction);
+        var codexPayload = Assert.IsType<Dictionary<string, object?>>(codexResult.Value);
+        var codexModels = Assert.IsType<List<Dictionary<string, object?>>>(codexPayload["models"]);
+
+        Assert.Equal(expectedIds, codexModels.Select(model => model["slug"]?.ToString()));
+        Assert.Equal(expectedNames, codexModels.Select(model => model["display_name"]?.ToString()));
+        Assert.DoesNotContain(codexModels, model => "gpt-5.5".Equals(model["slug"]));
+        Assert.All(codexModels, model => Assert.Equal("official instructions", model["base_instructions"]));
+        Assert.Equal(272000L, codexModels[0]["context_window"]);
+        Assert.Equal(650000L, codexModels[1]["context_window"]);
+        Assert.Equal(1000000L, codexModels[2]["context_window"]);
     }
 
     [Fact]
@@ -521,8 +610,8 @@ public sealed class ProxyControllerTests
         var models = Assert.IsType<List<Dictionary<string, object?>>>(payload["models"]);
 
         var luna = Assert.Single(models, model => "gpt-6-luna".Equals(model["slug"]));
-        // 模板继续提供 Codex 契约与展示元数据。
-        Assert.Equal("GPT-6 Luna (template)", luna["display_name"]);
+        // 模板提供 Codex 契约，公开标识和展示名称以路由目录为准。
+        Assert.Equal("GPT-6 Luna (catalog)", luna["display_name"]);
         // 上下文长度以数据库目录为准。
         Assert.Equal(272000L, luna["context_window"]);
         Assert.Equal(872000L, luna["max_context_window"]);
@@ -574,7 +663,7 @@ public sealed class ProxyControllerTests
     [Fact]
     public async Task Models_CodexClient_DropsInstructionsTemplateAndStaysUnderClientLimit()
     {
-        // 复现线上目录构成：11 个数据库模型（契约注入指令）+ 11 个官方 gpt 模板模型。
+        // 验证可路由目录同时包含自定义模型和官方 GPT 模型时仍低于 Codex 1 MiB 上限。
         // 同一模型的 base_instructions 与 model_messages.instructions_template 同时下发时，
         // 响应约 1.07 MB，超过 Codex 客户端 1 MiB 上限；客户端会整份丢弃目录并回退内置元数据
         // (272000 × 95% = 258400)，表现为上下文只用到约 246k 就触发压缩。
@@ -585,14 +674,23 @@ public sealed class ProxyControllerTests
         }
 
         var officialCatalog = CreateOfficialCatalogService();
-        Assert.Equal(22, officialCatalog.BuildCodexGptModels().Count + catalogModels.Count);
+        catalogModels.AddRange(officialCatalog.BuildCodexGptModels().Take(11));
+        var capabilities = catalogModels
+            .Select(model => new ProxyModelCapabilityDto(
+                Convert.ToString(model["slug"]) ?? string.Empty,
+                false,
+                Guid.NewGuid(),
+                "test-channel",
+                Convert.ToString(model["slug"]) ?? string.Empty))
+            .ToList();
 
         var controller = CreateController(
             new StubRequestBodyReader(CreateMessagesPayload(maxTokens: 4096)),
             new StubProxyEndpointService(),
             interceptProbeRequests: false,
             modelCatalog: catalogModels,
-            codexModels: officialCatalog);
+            codexModels: officialCatalog,
+            modelCapabilities: capabilities);
         controller.HttpContext.Request.QueryString = QueryString.Create("client_version", "0.160.0");
 
         var action = await controller.Models();
@@ -600,6 +698,7 @@ public sealed class ProxyControllerTests
         Assert.Equal(200, result.StatusCode);
         var payload = Assert.IsType<Dictionary<string, object?>>(result.Value);
         var models = Assert.IsType<List<Dictionary<string, object?>>>(payload["models"]);
+        Assert.Equal(22, models.Count);
 
         foreach (var model in models)
         {
@@ -697,13 +796,14 @@ public sealed class ProxyControllerTests
         IProxyLogService? logs = null,
         bool simulatesMultiAgent = false,
         IReadOnlyList<ProxyRouteDto>? routeCandidates = null,
-        IModelCatalogService? catalogService = null)
+        IModelCatalogService? catalogService = null,
+        IReadOnlyList<ProxyModelCapabilityDto>? modelCapabilities = null)
     {
         var proxyService = new ProxyService(
             bodyReader,
             proxy,
             new StubProxyIdentityContext(),
-            new StubProxyRouteService(routeCandidates),
+            new StubProxyRouteService(routeCandidates, modelCapabilities),
             catalogService ?? new StubModelCatalogService(modelCatalog, simulatesMultiAgent),
             codexModels ?? new StubCodexOfficialModelCatalogService(),
             new StubProxySettingsService(interceptProbeRequests),
@@ -841,10 +941,14 @@ public sealed class ProxyControllerTests
     private sealed class StubProxyRouteService : IProxyRouteService
     {
         private readonly IReadOnlyList<ProxyRouteDto> _candidates;
+        private readonly IReadOnlyList<ProxyModelCapabilityDto> _modelCapabilities;
 
-        public StubProxyRouteService(IReadOnlyList<ProxyRouteDto>? candidates = null)
+        public StubProxyRouteService(
+            IReadOnlyList<ProxyRouteDto>? candidates = null,
+            IReadOnlyList<ProxyModelCapabilityDto>? modelCapabilities = null)
         {
             _candidates = candidates ?? [];
+            _modelCapabilities = modelCapabilities ?? [];
         }
 
         public Task<IReadOnlyList<ProxyRouteDto>> ListRouteCandidatesAsync(
@@ -861,7 +965,7 @@ public sealed class ProxyControllerTests
 
         public Task<IReadOnlyList<ProxyModelCapabilityDto>> ListModelCapabilitiesAsync(string ownerUsername)
         {
-            return Task.FromResult<IReadOnlyList<ProxyModelCapabilityDto>>([]);
+            return Task.FromResult(_modelCapabilities);
         }
     }
 

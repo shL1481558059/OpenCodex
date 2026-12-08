@@ -56,7 +56,7 @@ public sealed class ProxyService : IProxyService
 
         if (IsCodexClient(request))
         {
-            var merged = BuildCodexClientModels(catalogModels);
+            var merged = BuildCodexClientModels(catalogModels, models);
             return StatusCodeResult(
                 response,
                 new Dictionary<string, object?>
@@ -88,50 +88,54 @@ public sealed class ProxyService : IProxyService
     }
 
     private List<Dictionary<string, object?>> BuildCodexClientModels(
-        IReadOnlyList<Dictionary<string, object?>> catalogModels)
+        IReadOnlyList<Dictionary<string, object?>> catalogModels,
+        IReadOnlyList<ProxyModelCapabilityDto> routedModels)
     {
-        var gptModels = _codexModels.BuildCodexGptModels();
-
-        // 数据库目录是长度字段的唯一来源：同 slug 时用目录值覆盖模板值，
-        // 目录缺失或非正数时保留模板值。
-        var catalogBySlug = new Dictionary<string, Dictionary<string, object?>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var catalog in catalogModels)
+        var templatesBySlug = new Dictionary<string, Dictionary<string, object?>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var template in _codexModels.BuildCodexGptModels())
         {
-            if (catalog.TryGetValue("slug", out var value)
-                && value is string catalogSlug
-                && catalogSlug.Length > 0)
+            var slug = ReadRawString(template, "slug").Trim();
+            if (slug.Length > 0)
             {
-                catalogBySlug.TryAdd(catalogSlug, catalog);
+                templatesBySlug.TryAdd(slug, template);
+            }
+        }
+
+        // 公开模型是唯一入口。渠道别名使用 upstream_model 继承官方 GPT 模板，
+        // 但不会把当前用户不可路由的官方模板带进响应。
+        var routesByModel = new Dictionary<string, ProxyModelCapabilityDto>(StringComparer.OrdinalIgnoreCase);
+        foreach (var route in routedModels)
+        {
+            var model = (route.Model ?? string.Empty).Trim();
+            if (model.Length > 0)
+            {
+                routesByModel.TryAdd(model, route);
             }
         }
 
         var mergedSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var merged = new List<Dictionary<string, object?>>(gptModels.Count);
-        foreach (var gpt in gptModels)
-        {
-            if (gpt.TryGetValue("slug", out var value)
-                && value is string slug
-                && slug.Length > 0)
-            {
-                mergedSlugs.Add(slug);
-                if (catalogBySlug.TryGetValue(slug, out var catalog))
-                {
-                    ApplyCatalogLengthOverrides(gpt, catalog);
-                }
-            }
-
-            merged.Add(gpt);
-        }
-
+        var merged = new List<Dictionary<string, object?>>(catalogModels.Count);
         foreach (var catalog in catalogModels)
         {
-            if (catalog.TryGetValue("slug", out var value)
-                && value is string slug
-                && slug.Length > 0
-                && mergedSlugs.Add(slug))
+            var slug = ReadRawString(catalog, "slug").Trim();
+            if (slug.Length == 0 || !mergedSlugs.Add(slug))
             {
-                merged.Add(catalog);
+                continue;
             }
+
+            routesByModel.TryGetValue(slug, out var route);
+            var templateKey = route?.UpstreamModel?.Trim();
+            if (string.IsNullOrEmpty(templateKey)
+                || !templatesBySlug.ContainsKey(templateKey))
+            {
+                templateKey = slug;
+            }
+
+            var model = templatesBySlug.TryGetValue(templateKey, out var template)
+                ? WebSearchPayload.DeepCopyObject(template)
+                : WebSearchPayload.DeepCopyObject(catalog);
+            ApplyCatalogOverrides(model, catalog, slug);
+            merged.Add(model);
         }
 
         NormalizeCodexInstructions(merged);
@@ -206,10 +210,27 @@ public sealed class ProxyService : IProxyService
         };
     }
 
-    private static void ApplyCatalogLengthOverrides(
+    private static void ApplyCatalogOverrides(
         Dictionary<string, object?> target,
-        IReadOnlyDictionary<string, object?> catalog)
+        IReadOnlyDictionary<string, object?> catalog,
+        string slug)
     {
+        target["slug"] = slug;
+        var displayName = ReadRawString(catalog, "display_name").Trim();
+        if (displayName.Length > 0)
+        {
+            target["display_name"] = displayName;
+        }
+
+        var description = ReadRawString(catalog, "description").Trim();
+        if (description.Length > 0
+            && !description.Equals(
+                $"OpenCodex routed model: {slug}.",
+                StringComparison.Ordinal))
+        {
+            target["description"] = description;
+        }
+
         if (ReadPositiveLong(catalog, "context_window") is { } contextWindow)
         {
             target["context_window"] = contextWindow;
