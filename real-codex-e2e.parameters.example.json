@@ -1,0 +1,119 @@
+{
+  "codex": {
+    "binary": "/Users/w/.nvm/versions/node/v24.11.1/bin/codex",
+    "version": "codex-cli 0.171.0",
+    "model": "deepseek-v4.1-flash",
+    "timeout_seconds": 240
+  },
+  "local": {
+    "host": "127.0.0.1",
+    "port": 18541,
+    "startup_timeout_seconds": 120,
+    "directory": ".tmp/real-codex-e2e",
+    "admin_username": "e2e-admin",
+    "api_key_name": "real-codex-e2e",
+    "postgres_database_prefix": "ocxp_real_codex_e2e",
+    "redis_prefix": "ocxp-real-codex-e2e",
+    "redis_ttl_seconds": 300,
+    "cache_default_ttl_seconds": 300,
+    "memory_sample_interval_ms": 100,
+    "redis_connection_options": "abortConnect=false"
+  },
+  "docker": {
+    "postgres_image": "postgres:17-alpine",
+    "postgres_tmpfs_size": "512m",
+    "redis_image": "redis:7-alpine",
+    "redis_max_memory": "256mb",
+    "redis_maxmemory_policy": "volatile-lru"
+  },
+  "database_matrix": [
+    {
+      "name": "sqlite-l1",
+      "database": "sqlite",
+      "redis": false,
+      "smoke": true,
+      "full_native_lifecycle": false
+    },
+    {
+      "name": "sqlite-redis",
+      "database": "sqlite",
+      "redis": true,
+      "smoke": true,
+      "full_native_lifecycle": false
+    },
+    {
+      "name": "postgres-l1",
+      "database": "postgres",
+      "redis": false,
+      "smoke": true,
+      "full_native_lifecycle": false
+    },
+    {
+      "name": "postgres-redis",
+      "database": "postgres",
+      "redis": true,
+      "smoke": true,
+      "full_native_lifecycle": true
+    }
+  ],
+  "model_catalog": {
+    "provider_code": "commandcode-e2e",
+    "provider_name": "Command Code E2E",
+    "capabilities": {
+      "v2_agent_simulation": true
+    }
+  },
+  "channel": {
+    "name": "Command Code-goole",
+    "type": "chat",
+    "baseurl": "https://api.commandcode.ai/provider",
+    "apikey": "REPLACE_WITH_UPSTREAM_API_KEY",
+    "auth_mode": "config",
+    "headers": {},
+    "timeout_seconds": 120,
+    "circuit_break_duration_seconds": 0,
+    "retry_count": 3,
+    "priority": 10,
+    "capacity": 10,
+    "compat": {
+      "enable_apply_patch_prompt_compat": true,
+      "preserve_thinking_history": true
+    },
+    "models": [
+      {
+        "model": "glm-5.3-flash",
+        "upstream_model": "z-ai/glm-5.3-flash"
+      },
+      {
+        "model": "GLM-5.3",
+        "upstream_model": "zai-org/GLM-5.3"
+      },
+      {
+        "model": "claude-opus-5",
+        "upstream_model": "z-ai/glm-5.3-flash"
+      },
+      {
+        "model": "deepseek-v4.1-flash",
+        "upstream_model": "deepseek/deepseek-v4.1-flash"
+      },
+      {
+        "model": "deepseek-v4.1-flash-ultrafast",
+        "upstream_model": "deepseek/deepseek-v4.1-flash-ultrafast"
+      },
+      {
+        "model": "deepseek-v4.1-flash-fast",
+        "upstream_model": "deepseek/deepseek-v4.1-flash-fast"
+      },
+      {
+        "model": "gpt-6-luna",
+        "upstream_model": "deepseek/deepseek-v4.1-flash"
+      },
+      {
+        "model": "gpt-5.6-luna",
+        "upstream_model": "deepseek/deepseek-v4.1-flash"
+      }
+    ],
+    "enabled": true,
+    "group_name": ""
+  }
+}

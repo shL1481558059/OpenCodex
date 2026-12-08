@@ -1,0 +1,48 @@
+{
+  "SourceParameters": "real-codex-e2e.parameters.json",
+  "OutputDirectory": ".tmp/functional-fix-validation",
+  "ScenarioPortBase": 18542,
+  "RequestModel": "gpt-6-luna",
+  "UpstreamModel": "deepseek/deepseek-v4.1-flash",
+  "ChannelBaseUrl": "https://api.commandcode.ai/provider",
+  "MultiAgentTimeoutSeconds": 900,
+  "WebSocketTimeoutSeconds": 240,
+  "WebSocketModelEvidenceMode": "external-request-logs",
+  "ProcessExitTimeoutSeconds": 30,
+  "MultiAgentBetaDelaySeconds": 30,
+  "MultiAgentSleeperDelaySeconds": 60,
+  "MultiAgentReadyTimeoutSeconds": 30,
+  "WaitAgentTimeoutMilliseconds": 10000,
+  "AuthTimeoutMilliseconds": 5000,
+  "WebSocketIdleObservationMilliseconds": 500,
+  "Transports": [
+    "http",
+    "websocket"
+  ],
+  "DatabaseMatrix": [
+    {
+      "name": "postgres-l1",
+      "database": "postgres",
+      "redis": false
+    },
+    {
+      "name": "postgres-redis",
+      "database": "postgres",
+      "redis": true
+    }
+  ],
+  "PublishedApiDirectory": ".tmp/functional-fix-publish",
+  "F5RpcTimeoutSeconds": 240,
+  "F5ScenarioTimeoutSeconds": 900,
+  "F5Scenarios": ["message", "interrupt"],
+  "WebSocketRunTimeoutSeconds": 990,
+  "F5ChildHoldSeconds": 60,
+  "F5ObservationMilliseconds": 500,
+  "F5YieldMilliseconds": 1,
+  "F5CodeModeEnabled": true,
+  "F5CommandOutputTokens": 1000,
+  "ApiLogging": {
+    "Default": "Warning",
+    "OpenCodex.Api.Services.MultiAgentResponseService": "Debug"
+  }
+}

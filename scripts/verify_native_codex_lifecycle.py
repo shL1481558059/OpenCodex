@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -24,14 +25,30 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def preflight_model_catalog(binary, home, output):
+def extract_yielded_cell_id(serialized_output):
+    match = re.search(r"Script running with cell ID ([^\s\"\\]+)", serialized_output)
+    return match.group(1) if match else None
+
+
+def read_api_key(api_key_file=None, api_key_env="OCXP_E2E_API_KEY"):
+    if isinstance(api_key_file, Path):
+        value = api_key_file.read_text().strip()
+    elif isinstance(api_key_file, str) and api_key_env == "OCXP_E2E_API_KEY":
+        value = os.environ[api_key_file]
+    else:
+        value = os.environ[api_key_env]
+    require(bool(value), "API key is empty")
+    return value
+
+
+def preflight_model_catalog(binary, home, output, model=MODEL, api_key_file=None,
+                            api_key_env="OCXP_E2E_API_KEY"):
     # These test drivers generate JSON-quoted TOML strings; no external parser is needed.
     config = (home / "config.toml").read_text()
     def configured_string(key):
         match = re.search(r'^' + re.escape(key) + r'\s*=\s*("(?:\\.|[^"\\])*")\s*$', config, re.MULTILINE)
         require(match is not None, "Missing generated config field " + key)
         return json.loads(match[1])
-    model = configured_string("model")
     version = subprocess.check_output([binary, "--version"], text=True).strip().split()[-1]
     url = urlparse(configured_string("model_catalog_url"))
     require(url.scheme in ("http", "https") and url.hostname in ("127.0.0.1", "localhost", "::1")
@@ -39,7 +56,10 @@ def preflight_model_catalog(binary, home, output):
     query = dict(parse_qsl(url.query))
     query["client_version"] = version
     endpoint = urlunparse(url._replace(query=urlencode(query)))
-    request = urllib.request.Request(endpoint, headers={"Authorization": "Bearer " + os.environ[configured_string("env_key")]})
+    request = urllib.request.Request(
+        endpoint,
+        headers={"Authorization": "Bearer " + read_api_key(api_key_file, api_key_env)},
+    )
     with urllib.request.urlopen(request, timeout=30) as response:
         payload = json.load(response)
     models = payload.get("models", [])
@@ -65,19 +85,23 @@ def verify_cached_model(home, model, output):
 
 
 class AppServer:
-    def __init__(self, binary, home, work, output, key_env, timeout):
-        preflight_model_catalog(binary, home, output)
+    def __init__(self, binary, home, work, output, api_key_file, timeout, model=MODEL,
+                 api_key_env="OCXP_E2E_API_KEY"):
+        preflight_model_catalog(
+            binary, home, output, model=model, api_key_file=api_key_file, api_key_env=api_key_env,
+        )
         self.timeout = timeout
         self.output = output
         self.messages = []
         self.condition = threading.Condition()
         self.counter = 0
         self.error = None
-        self.secret = os.environ[key_env]
+        self.secret = read_api_key(api_key_file, api_key_env)
         self.log = (output / "rpc.jsonl").open("w")
         self.log_lock = threading.Lock()
-        env = os.environ.copy()
-        env["CODEX_HOME"] = str(home)
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), "CODEX_HOME": str(home)}
+        if "LANG" in os.environ:
+            env["LANG"] = os.environ["LANG"]
         self.process = subprocess.Popen([binary, "app-server", "--stdio"], cwd=work, env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         text=True, bufsize=1, start_new_session=True)
@@ -161,9 +185,10 @@ class AppServer:
 
 
 class Verification:
-    def __init__(self, app, home, work, output, schemas):
+    def __init__(self, app, home, work, output, schemas, model=MODEL):
         self.app, self.home, self.work, self.output = app, home, work, output
         self.schemas = schemas
+        self.model = model
         self.nonce = uuid.uuid4().hex[:16]
         self.checks = []
         self.threads = []
@@ -179,12 +204,12 @@ class Verification:
 
     def new_thread(self):
         result = self.rpc("thread/start", "ThreadStartParams", {
-            "model": MODEL, "modelProvider": "local_e2e", "cwd": str(self.work),
+            "model": self.model, "modelProvider": "local_e2e", "cwd": str(self.work),
             "approvalPolicy": "never", "sandbox": "workspace-write", "ephemeral": False,
             "historyMode": "legacy", "experimentalRawEvents": True,
             "developerInstructions": "This is an authorized local protocol integration test. Follow each latest user request exactly. Do not delegate or use tools unless explicitly requested. Never access credentials or network services. Use only the assigned test working directory. A request for one exact line requires one final answer with that line."
         })
-        verify_cached_model(self.home, MODEL, self.output)
+        verify_cached_model(self.home, self.model, self.output)
         identity = result["thread"]["id"]
         self.threads.append(identity)
         return identity
@@ -197,7 +222,7 @@ class Verification:
     def start(self, thread, text):
         offset = len(self.app.messages)
         result = self.rpc("turn/start", "TurnStartParams", {
-            "threadId": thread, "model": MODEL, "effort": "low",
+            "threadId": thread, "model": self.model, "effort": "low",
             "input": [{"type": "text", "text": text}], "clientUserMessageId": str(uuid.uuid4())
         })
         self.active_turns[thread] = result["turn"]["id"]
@@ -234,6 +259,21 @@ class Verification:
         self.finish(thread, turn, offset, expected, label=label)
         return turn
 
+    def smoke(self):
+        thread = self.new_thread()
+        marker = "CODEX_SMOKE_" + self.nonce
+        turn, offset = self.start(
+            thread,
+            "Reply with exactly this text and no other words: " + marker + ". Do not use tools.",
+        )
+        self.finish(thread, turn, offset, label="real_upstream_smoke")
+        final = self.turns["real_upstream_smoke"]["final_text"]
+        require(len(final) == 1, "Real upstream smoke must contain one terminal final message")
+        require(
+            re.fullmatch(re.escape(marker) + r"[.!。]?", final[0].strip()) is not None,
+            "Real upstream smoke returned content beyond its unique marker",
+        )
+
     def wait_file(self, path, thread, turn, offset):
         deadline = time.monotonic() + self.app.timeout
         while not path.exists():
@@ -256,7 +296,7 @@ class Verification:
         require(first != second, "Identical input must create a distinct explicit turn")
         snapshot = self.read(root, "before_fork")
         require(len(snapshot["turns"]) == 2, "Same-text continuation reused or replayed a turn")
-        fork = self.rpc("thread/fork", "ThreadForkParams", {"threadId": root, "model": MODEL,
+        fork = self.rpc("thread/fork", "ThreadForkParams", {"threadId": root, "model": self.model,
                         "modelProvider": "local_e2e", "cwd": str(self.work), "approvalPolicy": "never",
                         "sandbox": "workspace-write"})["thread"]["id"]
         require(fork != root, "Fork must have a new thread id")
@@ -343,7 +383,7 @@ class Verification:
             payload = row.get("payload", {})
             if row.get("type") == "turn_context":
                 current = payload.get("turn_id")
-                require(payload.get("model") == MODEL, "Unexpected actual model in rollout")
+                require(payload.get("model") == self.model, "Unexpected actual model in rollout")
             if row.get("type") != "response_item" or current != turn:
                 continue
             if payload.get("type") in ("function_call", "custom_tool_call"):
@@ -358,8 +398,8 @@ class Verification:
         require(waits and all(item.get("type") == "function_call" for item in waits), "No actual functions.wait function call")
         serialized = json.dumps(outputs.get(execs[0]["call_id"], []))
         require("Script running with cell ID" in serialized, "functions.exec did not actually yield a live cell")
-        cell = re.search(r"Script running with cell ID ([0-9]+)", serialized)
-        require(cell is not None and all(str(json.loads(item["arguments"])["cell_id"]) == cell.group(1) for item in waits),
+        cell_id = extract_yielded_cell_id(serialized)
+        require(cell_id is not None and all(str(json.loads(item["arguments"])["cell_id"]) == cell_id for item in waits),
                 "functions.wait did not use the cell id actually yielded by functions.exec")
         require(any(marker in json.dumps(outputs.get(item["call_id"], [])) for item in waits), "functions.wait did not deliver actual command result")
         (self.output / "tool-shapes.json").write_text(json.dumps({"calls": calls, "outputs": outputs}, indent=2))
@@ -392,10 +432,18 @@ class Verification:
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--print-api-key":
+        sys.stdout.write(Path(sys.argv[2]).read_text().strip())
+        return 0
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex-bin", default=DEFAULT_CODEX)
     parser.add_argument("--base-url", required=True)
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--expected-version")
+    parser.add_argument("--api-key-file", type=Path)
     parser.add_argument("--api-key-env", default="OCXP_E2E_API_KEY")
+    parser.add_argument("--scenario", choices=("smoke", "native-lifecycle"), default="native-lifecycle")
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--timeout", default=240, type=int, help="Deadline per RPC/turn, in seconds")
     parser.add_argument("--native-trace-log", type=Path, help="Local API Debug log proving each thread entered the native executor")
@@ -406,23 +454,38 @@ def main():
         parser.error("--base-url must be a credential-free loopback HTTP(S) endpoint")
     if not args.prepare_only and not args.native_trace_log:
         parser.error("--native-trace-log is required to prove the native executor route")
-    if not args.prepare_only and not os.environ.get(args.api_key_env):
-        parser.error("Missing API key environment variable " + args.api_key_env)
+    if not args.prepare_only and args.api_key_file is None and not os.environ.get(args.api_key_env):
+        parser.error("An API key file or the explicitly selected legacy API key environment variable is required")
+    if not args.prepare_only and args.api_key_file is not None and not args.api_key_file.is_file():
+        parser.error("API key file does not exist")
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     home, work, schemas = output / "home", output / "work", output / "schema"
     home.mkdir(mode=0o700)
     work.mkdir()
-    env = os.environ.copy()
-    env["CODEX_HOME"] = str(home)
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "CODEX_HOME": str(home)}
+    if "LANG" in os.environ:
+        env["LANG"] = os.environ["LANG"]
     version = subprocess.check_output([args.codex_bin, "--version"], text=True, env=env).strip()
-    require("0.160." in version, "This acceptance contract requires Codex CLI 0.160.x; got " + version)
+    if args.expected_version:
+        require(version == args.expected_version, "Codex CLI version differs from the configured version: " + version)
     subprocess.run([args.codex_bin, "app-server", "generate-json-schema", "--experimental", "--out", str(schemas)], check=True, env=env)
     required = ("InitializeParams", "ThreadStartParams", "ThreadForkParams", "ThreadReadParams", "ThreadCompactStartParams",
                 "TurnStartParams", "TurnSteerParams", "TurnInterruptParams")
     for name in required:
         require(any(schemas.rglob(name + ".json")), "Installed binary lacks required explicit API schema " + name)
-    config = f'''model = {json.dumps(MODEL)}
+    if args.api_key_file is not None:
+        auth_config = f'''[model_providers.local_e2e.auth]
+command = {json.dumps(sys.executable)}
+args = [{json.dumps(str(Path(__file__).resolve()))}, "--print-api-key", {json.dumps(str(args.api_key_file.resolve()))}]
+timeout_ms = 5000
+refresh_interval_ms = 0
+'''
+    else:
+        auth_config = f'''env_key = {json.dumps(args.api_key_env)}
+requires_openai_auth = false
+'''
+    config = f'''model = {json.dumps(args.model)}
 model_provider = "local_e2e"
 model_reasoning_effort = "low"
 approval_policy = "never"
@@ -432,8 +495,7 @@ name = "Local native lifecycle verification"
 base_url = {json.dumps(args.base_url.rstrip('/'))}
 model_catalog_url = {json.dumps(args.base_url.rstrip('/') + '/models')}
 wire_api = "responses"
-env_key = {json.dumps(args.api_key_env)}
-requires_openai_auth = false
+{auth_config}
 [features]
 code_mode = true
 multi_agent = true
@@ -442,31 +504,46 @@ use_agent_identity = true
 api_key_model_discovery = true
 '''
     (home / "config.toml").write_text(config)
-    (output / "contract.json").write_text(json.dumps({"codex_version": version, "model": MODEL, "base_url": args.base_url,
+    strict_config = subprocess.run(
+        [args.codex_bin, "--strict-config", "app-server", "--stdio"],
+        input="", capture_output=True, text=True, env=env, timeout=15, check=False,
+    )
+    require(strict_config.returncode == 0, "Installed Codex rejected the generated config: " + strict_config.stderr)
+    (output / "contract.json").write_text(json.dumps({"codex_version": version, "model": args.model, "base_url": args.base_url,
                                                     "official_docs": DOCS, "required_schemas": required}, indent=2))
     if args.prepare_only:
         print(json.dumps({"prepared": True, "output_dir": str(output), "model_calls": 0}))
         return 0
-    app = AppServer(args.codex_bin, home, work, output, args.api_key_env, args.timeout)
-    verification = Verification(app, home, work, output, schemas)
+    api_key_source = args.api_key_file if args.api_key_file is not None else args.api_key_env
+    app = AppServer(
+        args.codex_bin, home, work, output, api_key_source, args.timeout,
+        model=args.model, api_key_env=args.api_key_env if args.api_key_file is None else None,
+    )
+    verification = Verification(app, home, work, output, schemas, model=args.model)
     try:
         verification.rpc("initialize", "InitializeParams", {"clientInfo": {"name": "opencodex_native_acceptance", "version": "1.0"},
                          "capabilities": {"experimentalApi": True}})
         app.send({"method": "initialized"})
-        for name, action in (("conversation_fork_compaction", verification.conversations),
-                             ("steer_active_turn", verification.steering),
-                             ("interrupt_and_continue", verification.interruption),
-                             ("code_mode_yield_wait", verification.code_mode)):
+        checks = (
+            (("real_upstream_smoke", verification.smoke),)
+            if args.scenario == "smoke"
+            else (("conversation_fork_compaction", verification.conversations),
+                  ("steer_active_turn", verification.steering),
+                  ("interrupt_and_continue", verification.interruption),
+                  ("code_mode_yield_wait", verification.code_mode))
+        )
+        for name, action in checks:
             verification.run_check(name, action)
     finally:
         app.close()
         trace = args.native_trace_log.read_text() if args.native_trace_log.exists() else ""
         missing = [thread for thread in verification.threads if "Native client response: thread=" + thread + " " not in trace]
         route_audit = {"expected_threads": verification.threads, "missing_threads": missing, "passed": not missing}
-        summary = {"model": MODEL, "codex_version": version, "base_url": args.base_url,
+        summary = {"model": args.model, "scenario": args.scenario, "codex_version": version, "base_url": args.base_url,
                    "checks": verification.checks, "turns": verification.turns, "threads": verification.threads,
                    "boundaries": verification.boundaries, "native_route_audit": route_audit,
-                   "passed": not missing and len(verification.checks) == 4 and all(check["passed"] for check in verification.checks)}
+                   "passed": not missing and len(verification.checks) == len(checks)
+                   and all(check["passed"] for check in verification.checks)}
         (output / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
         print(json.dumps(summary, ensure_ascii=False), flush=True)
     return 0 if summary["passed"] else 1

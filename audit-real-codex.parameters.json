@@ -1,0 +1,44 @@
+{
+  "SourceParameters": "real-codex-e2e.parameters.json",
+  "OutputDirectory": ".tmp/real-codex-audit",
+  "ScenarioPortBase": 18542,
+  "RequestModel": "gpt-6-luna",
+  "UpstreamModel": "deepseek/deepseek-v4.1-flash",
+  "ChannelBaseUrl": "https://api.commandcode.ai/provider",
+  "MultiAgentTimeoutSeconds": 900,
+  "WebSocketTimeoutSeconds": 240,
+  "WebSocketModelEvidenceMode": "external-request-logs",
+  "ProcessExitTimeoutSeconds": 30,
+  "MultiAgentBetaDelaySeconds": 30,
+  "MultiAgentSleeperDelaySeconds": 60,
+  "MultiAgentReadyTimeoutSeconds": 30,
+  "WaitAgentTimeoutMilliseconds": 10000,
+  "AuthTimeoutMilliseconds": 5000,
+  "WebSocketIdleObservationMilliseconds": 500,
+  "Transports": [
+    "http",
+    "websocket"
+  ],
+  "DatabaseMatrix": [
+    {
+      "name": "sqlite-l1",
+      "database": "sqlite",
+      "redis": false
+    },
+    {
+      "name": "sqlite-redis",
+      "database": "sqlite",
+      "redis": true
+    },
+    {
+      "name": "postgres-l1",
+      "database": "postgres",
+      "redis": false
+    },
+    {
+      "name": "postgres-redis",
+      "database": "postgres",
+      "redis": true
+    }
+  ]
+}

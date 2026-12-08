@@ -1,0 +1,10 @@
+{
+  "SourceThreadId": "01a21c56-a664-7af2-811b-c67232f64706",
+  "AffectedThreadId": "01a20732-f20a-7ea2-986e-b330a8603b7d",
+  "HistoricalHttpRequestBytes": 37681195,
+  "SmallRequestBytes": 16384,
+  "ReceiveFragmentBytes": 16384,
+  "CaseTimeoutMilliseconds": 30000,
+  "InitialRequestLimitMiB": 50,
+  "ResultFile": ".tmp/thread-ws-analysis-20261127/probe-result.json"
+}

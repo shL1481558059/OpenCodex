@@ -1,0 +1,14 @@
+{
+  "HistoricalRequestBytes": 37681195,
+  "SmallRequestBytes": 16384,
+  "ReceiveFragmentBytes": 16384,
+  "CaseTimeoutMilliseconds": 30000,
+  "OutputEventMaxBytes": 16384,
+  "OutputCaptureMaxBytes": 8192,
+  "OutputDeltaCharacters": 4096,
+  "OutputItemCount": 3,
+  "CacheHistoryVersions": 300,
+  "CacheConcurrentWorkers": 16,
+  "CacheWsWarmupVersions": 3,
+  "SnapshotOrphanAgeSeconds": 1
+}
