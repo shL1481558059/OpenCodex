@@ -12,6 +12,7 @@ using OpenCodex.Api.Services;
 using OpenCodex.ProtocolConversion;
 using OpenCodex.Core.Services;
 using OpenCodex.Core.Services.MultiAgent;
+using OpenCodex.Core.Services.Proxy;
 using OpenCodex.CoreBase.Abstractions;
 using OpenCodex.CoreBase.Domain.Models;
 using OpenCodex.CoreBase.Domain.Proxy;
@@ -472,26 +473,38 @@ public sealed class ProxyControllerTests
     }
 
     [Fact]
-    public async Task Models_ExplicitChannelAliases_ReturnStableIdsAndNames()
+    public async Task Models_AutoChannelScopedEntries_ReturnStableIdsAndNames()
     {
+        var channelAId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var channelBId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var channelCId = Guid.Parse("33333333-3333-3333-3333-333333333333");
+        var channelAIdText = ChannelScopedModelId.Build(channelAId, "gpt-6.1-sol");
+        var channelBIdText = ChannelScopedModelId.Build(channelBId, "gpt-6.1-sol");
+        var channelCIdText = ChannelScopedModelId.Build(channelCId, "gpt-6.1-sol");
         var catalogModels = new List<Dictionary<string, object?>>
         {
             new()
             {
-                ["slug"] = "channel-a/gpt-6",
-                ["display_name"] = "渠道A/GPT-6",
+                ["slug"] = channelAIdText,
+                ["display_name"] = "anyrouter/GPT-6.1-Sol",
                 ["context_window"] = 272000L
             },
             new()
             {
-                ["slug"] = "channel-b/gpt-6",
-                ["display_name"] = "渠道B/GPT-6",
+                ["slug"] = channelBIdText,
+                ["display_name"] = "AI福利站/GPT-6.1-Sol",
                 ["context_window"] = 650000L
             },
             new()
             {
-                ["slug"] = "gpt-6",
-                ["display_name"] = "GPT-6",
+                ["slug"] = channelCIdText,
+                ["display_name"] = "omniai/GPT-6.1-Sol",
+                ["context_window"] = 800000L
+            },
+            new()
+            {
+                ["slug"] = "gpt-6.1-sol",
+                ["display_name"] = "GPT-6.1-Sol",
                 ["context_window"] = 1000000L
             }
         };
@@ -499,8 +512,8 @@ public sealed class ProxyControllerTests
         {
             new()
             {
-                ["slug"] = "gpt-6",
-                ["display_name"] = "Official GPT-6",
+                ["slug"] = "gpt-6.1-sol",
+                ["display_name"] = "Official GPT-6.1-Sol",
                 ["context_window"] = 1200000L,
                 ["base_instructions"] = "official instructions"
             },
@@ -512,12 +525,19 @@ public sealed class ProxyControllerTests
         };
         var capabilities = new List<ProxyModelCapabilityDto>
         {
-            new("channel-a/gpt-6", false, Guid.NewGuid(), "渠道A", "gpt-6", 0, 0),
-            new("channel-b/gpt-6", false, Guid.NewGuid(), "渠道B", "gpt-6", 1, 1),
-            new("gpt-6", false, Guid.NewGuid(), "渠道A", "gpt-6", 0, 0)
+            new(channelAIdText, false, channelAId, "anyrouter", "gpt-6.1-sol", 0, 0),
+            new(channelBIdText, false, channelBId, "AI福利站", "gpt-6.1-sol", 1, 1),
+            new(channelCIdText, false, channelCId, "omniai", "gpt-6.1-sol", 2, 2),
+            new("gpt-6.1-sol", false, channelAId, "anyrouter", "gpt-6.1-sol", 0, 0)
         };
-        var expectedIds = new[] { "channel-a/gpt-6", "channel-b/gpt-6", "gpt-6" };
-        var expectedNames = new[] { "渠道A/GPT-6", "渠道B/GPT-6", "GPT-6" };
+        var expectedIds = new[] { channelAIdText, channelBIdText, channelCIdText, "gpt-6.1-sol" };
+        var expectedNames = new[]
+        {
+            "anyrouter/GPT-6.1-Sol",
+            "AI福利站/GPT-6.1-Sol",
+            "omniai/GPT-6.1-Sol",
+            "GPT-6.1-Sol"
+        };
 
         var regularController = CreateController(
             new StubRequestBodyReader(CreateMessagesPayload(maxTokens: 4096)),
@@ -533,10 +553,10 @@ public sealed class ProxyControllerTests
             .Cast<Dictionary<string, object?>>()
             .ToList();
         var regularModels = Assert.IsType<List<Dictionary<string, object?>>>(regularPayload["models"]);
-        Assert.Equal(expectedIds, data.Select(model => model["id"]?.ToString()));
-        Assert.Equal(expectedNames, data.Select(model => model["display_name"]?.ToString()));
-        Assert.Equal(expectedIds, regularModels.Select(model => model["slug"]?.ToString()));
-        Assert.Equal(expectedNames, regularModels.Select(model => model["display_name"]?.ToString()));
+        Assert.Equal(expectedIds, data.Select(model => model["id"]?.ToString()).ToArray());
+        Assert.Equal(expectedNames, data.Select(model => model["display_name"]?.ToString()).ToArray());
+        Assert.Equal(expectedIds, regularModels.Select(model => model["slug"]?.ToString()).ToArray());
+        Assert.Equal(expectedNames, regularModels.Select(model => model["display_name"]?.ToString()).ToArray());
 
         var codexController = CreateController(
             new StubRequestBodyReader(CreateMessagesPayload(maxTokens: 4096)),
@@ -551,13 +571,14 @@ public sealed class ProxyControllerTests
         var codexPayload = Assert.IsType<Dictionary<string, object?>>(codexResult.Value);
         var codexModels = Assert.IsType<List<Dictionary<string, object?>>>(codexPayload["models"]);
 
-        Assert.Equal(expectedIds, codexModels.Select(model => model["slug"]?.ToString()));
-        Assert.Equal(expectedNames, codexModels.Select(model => model["display_name"]?.ToString()));
+        Assert.Equal(expectedIds, codexModels.Select(model => model["slug"]?.ToString()).ToArray());
+        Assert.Equal(expectedNames, codexModels.Select(model => model["display_name"]?.ToString()).ToArray());
         Assert.DoesNotContain(codexModels, model => "gpt-5.5".Equals(model["slug"]));
         Assert.All(codexModels, model => Assert.Equal("official instructions", model["base_instructions"]));
         Assert.Equal(272000L, codexModels[0]["context_window"]);
         Assert.Equal(650000L, codexModels[1]["context_window"]);
-        Assert.Equal(1000000L, codexModels[2]["context_window"]);
+        Assert.Equal(800000L, codexModels[2]["context_window"]);
+        Assert.Equal(1000000L, codexModels[3]["context_window"]);
     }
 
     [Fact]

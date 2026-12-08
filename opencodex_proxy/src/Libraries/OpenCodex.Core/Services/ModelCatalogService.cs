@@ -4,6 +4,7 @@ using System.Threading;
 using Microsoft.EntityFrameworkCore;
 using OpenCodex.Core.Domain;
 using OpenCodex.Core.Services.Caching;
+using OpenCodex.Core.Services.Proxy;
 using OpenCodex.CoreBase.Abstractions;
 using OpenCodex.CoreBase.Caching;
 using OpenCodex.CoreBase.Data;
@@ -334,12 +335,18 @@ public sealed class ModelCatalogService : IModelCatalogService
             .ToList();
 
         var displayNameCounts = entries
+            .Where(entry => !ChannelScopedModelId.TryParse(entry.Route.Model, out _, out _))
             .GroupBy(entry => entry.BaseDisplayName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries)
         {
             var displayName = entry.BaseDisplayName;
-            if (displayNameCounts[entry.BaseDisplayName] > 1
+            if (ChannelScopedModelId.TryParse(entry.Route.Model, out _, out _)
+                && !string.IsNullOrWhiteSpace(entry.Route.ChannelName))
+            {
+                displayName = $"{entry.Route.ChannelName}/{displayName}";
+            }
+            else if (displayNameCounts[entry.BaseDisplayName] > 1
                 && entry.ChannelModel is not null
                 && !string.IsNullOrWhiteSpace(entry.Route.ChannelName))
             {
@@ -358,9 +365,12 @@ public sealed class ModelCatalogService : IModelCatalogService
         IReadOnlyList<ChannelModelInfo> channelModels,
         IReadOnlyDictionary<string, ModelInfo?> globalModels)
     {
-        var requestModel = Normalize(route.Model);
+        var publicModel = Normalize(route.Model);
+        var requestModel = ChannelScopedModelId.TryParse(publicModel, out _, out var scopedModel)
+            ? Normalize(scopedModel)
+            : publicModel;
         var upstreamModel = Normalize(string.IsNullOrWhiteSpace(route.UpstreamModel)
-            ? route.Model
+            ? requestModel
             : route.UpstreamModel);
         var channelModel = ResolveChannelModelMatch(
             channelModels.Where(model => model.ChannelId == route.ChannelId).ToList(),
@@ -388,13 +398,13 @@ public sealed class ModelCatalogService : IModelCatalogService
             channelModel?.DisplayName,
             ReadString(globalCatalog, "display_name"),
             globalModel?.DisplayName,
-            route.Model);
+            requestModel);
         var description = FirstNonEmpty(
             ReadString(channelCatalog, "description"),
             channelModel?.Description,
             ReadString(globalCatalog, "description"),
             globalModel?.Description,
-            $"OpenCodex routed model: {route.Model}.");
+            $"OpenCodex routed model: {requestModel}.");
         var supportsImage = ReadBoolean(channelCapabilities, "supports_image")
             ?? ReadBoolean(globalCapabilities, "supports_image")
             ?? route.SupportsImage;

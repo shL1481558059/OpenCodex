@@ -5,6 +5,7 @@ using OpenCodex.Api.Tests.Infrastructure;
 using OpenCodex.Core.Domain;
 using OpenCodex.Core.Services;
 using OpenCodex.Core.Services.Caching;
+using OpenCodex.Core.Services.Proxy;
 using OpenCodex.CoreBase.Caching;
 using OpenCodex.CoreBase.Data;
 using OpenCodex.CoreBase.Domain;
@@ -1314,6 +1315,76 @@ public sealed class ModelCatalogServiceTests
         Assert.DoesNotContain("capabilities", model.Keys);
         Assert.DoesNotContain("catalog", model.Keys);
         Assert.DoesNotContain("source", model.Keys);
+    }
+
+    [Fact]
+    public void BuildProxyModelCatalogUsesBaseMetadataForChannelScopedModels()
+    {
+        var dbPath = CreateDbPath();
+        var channelAId = Guid.NewGuid();
+        var channelBId = Guid.NewGuid();
+        var channelCId = Guid.NewGuid();
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            context.Database.Migrate();
+            var provider = AddProvider(context);
+            AddChannel(context, channelAId, "anyrouter", "gpt-6.1-sol");
+            AddChannel(context, channelBId, "AI福利站", "gpt-6.1-sol");
+            AddChannel(context, channelCId, "omniai", "gpt-6.1-sol");
+            var globalModel = AddModel(
+                context,
+                provider.Id,
+                "gpt-6.1-sol",
+                ModelMatchTypes.Exact,
+                "gpt-6.1-sol",
+                1m);
+            globalModel.DisplayName = "GPT-6.1-Sol";
+            globalModel.CatalogJson = """
+                {
+                  "display_name": "GPT-6.1-Sol",
+                  "context_window": 1000000
+                }
+                """;
+            context.SaveChanges();
+        }
+
+        var publicA = ChannelScopedModelId.Build(channelAId, "gpt-6.1-sol");
+        var publicB = ChannelScopedModelId.Build(channelBId, "gpt-6.1-sol");
+        var publicC = ChannelScopedModelId.Build(channelCId, "gpt-6.1-sol");
+        var service = CreateService(dbPath);
+        var models = service.BuildProxyModelCatalog(
+            [
+                new ProxyModelCapabilityDto(
+                    publicA,
+                    false,
+                    channelAId,
+                    "anyrouter",
+                    "gpt-6.1-sol"),
+                new ProxyModelCapabilityDto(
+                    publicB,
+                    false,
+                    channelBId,
+                    "AI福利站",
+                    "gpt-6.1-sol"),
+                new ProxyModelCapabilityDto(
+                    publicC,
+                    false,
+                    channelCId,
+                    "omniai",
+                    "gpt-6.1-sol"),
+                new ProxyModelCapabilityDto(
+                    "gpt-6.1-sol",
+                    false,
+                    channelAId,
+                    "anyrouter",
+                    "gpt-6.1-sol")
+            ]);
+
+        Assert.Equal(4, models.Count);
+        Assert.Equal(
+            ["anyrouter/GPT-6.1-Sol", "AI福利站/GPT-6.1-Sol", "omniai/GPT-6.1-Sol", "GPT-6.1-Sol"],
+            models.Select(model => model["display_name"]));
+        Assert.All(models, model => Assert.Equal(1000000L, model["context_window"]));
     }
 
     [Fact]

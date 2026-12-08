@@ -61,6 +61,28 @@ public sealed class ProxyRouteService : IProxyRouteService
         }
 
         var normalizedModel = (model ?? string.Empty).Trim();
+        if (ChannelScopedModelId.TryParse(normalizedModel, out var scopedChannelId, out var scopedModel))
+        {
+            var channel = enabledChannels.FirstOrDefault(candidate =>
+                ParseChannelId(candidate) == scopedChannelId);
+            if (channel is not null
+                && TryFindModelMapping(channel, scopedModel, out var mapping))
+            {
+                var candidate = ToCandidate(channel, mapping, scopedModel);
+                return
+                [
+                    new ProxyRouteDto(
+                        channel,
+                        normalizedModel,
+                        candidate.UpstreamModel,
+                        candidate.SupportsImage,
+                        matchedModelMapping: true)
+                ];
+            }
+
+            throw new RoutingException($"no enabled channel configured for model: {normalizedModel}");
+        }
+
         if (HasAnyModelMappings(enabledChannels))
         {
             var candidates = ListMatchedRouteCandidates(enabledChannels, normalizedModel);
@@ -149,7 +171,7 @@ public sealed class ProxyRouteService : IProxyRouteService
 
     public async Task<IReadOnlyList<ProxyModelCapabilityDto>> ListModelCapabilitiesAsync(string ownerUsername)
     {
-        var bestCandidates = new Dictionary<string, ModelRouteCandidate>(StringComparer.Ordinal);
+        var candidatesByModel = new Dictionary<string, List<ModelRouteCandidate>>(StringComparer.Ordinal);
         foreach (var channel in await ListEnabledChannelConfigsAsync(ownerUsername))
         {
             if (!channel.TryGetValue("models", out var modelsValue)
@@ -175,15 +197,52 @@ public sealed class ProxyRouteService : IProxyRouteService
                     continue;
                 }
 
-                if (!bestCandidates.TryGetValue(candidate.Model, out var current)
-                    || candidate.CompareTo(current) < 0)
+                if (!candidatesByModel.TryGetValue(candidate.Model, out var candidates))
                 {
-                    bestCandidates[candidate.Model] = candidate;
+                    candidates = [];
+                    candidatesByModel[candidate.Model] = candidates;
                 }
+
+                candidates.Add(candidate);
             }
         }
 
-        return bestCandidates.Values
+        var exposedCandidates = new List<ModelRouteCandidate>();
+        foreach (var (model, candidates) in candidatesByModel)
+        {
+            candidates.Sort(static (left, right) => left.CompareTo(right));
+            var bestByChannel = new List<ModelRouteCandidate>();
+            var seenChannelIds = new HashSet<Guid>();
+            foreach (var candidate in candidates)
+            {
+                if (ParseChannelId(candidate.Channel) is not { } channelId
+                    || !seenChannelIds.Add(channelId))
+                {
+                    continue;
+                }
+
+                bestByChannel.Add(candidate);
+            }
+
+            if (bestByChannel.Count >= 2)
+            {
+                foreach (var candidate in bestByChannel)
+                {
+                    var channelId = ParseChannelId(candidate.Channel)!.Value;
+                    exposedCandidates.Add(new ModelRouteCandidate(
+                        candidate.Channel,
+                        ChannelScopedModelId.Build(channelId, model),
+                        candidate.UpstreamModel,
+                        candidate.SupportsImage,
+                        candidate.Priority,
+                        candidate.Position));
+                }
+            }
+
+            exposedCandidates.Add(candidates[0]);
+        }
+
+        return exposedCandidates
             .OrderBy(candidate => candidate)
             .ThenBy(candidate => candidate.Model, StringComparer.Ordinal)
             .Select(candidate => new ProxyModelCapabilityDto(
@@ -216,6 +275,30 @@ public sealed class ProxyRouteService : IProxyRouteService
             }
         }
 
+        return false;
+    }
+
+    private static bool TryFindModelMapping(
+        IReadOnlyDictionary<string, object?> channel,
+        string model,
+        out IReadOnlyDictionary<string, object?> mapping)
+    {
+        if (channel.TryGetValue("models", out var modelsValue)
+            && ConfigValue.TryAsList(modelsValue, out var models))
+        {
+            foreach (var mappingValue in models)
+            {
+                if (ConfigValue.TryAsObject(mappingValue, out var candidate)
+                    && candidate.TryGetValue("model", out var value)
+                    && ConfigValue.PythonString(value).Trim() == model)
+                {
+                    mapping = candidate;
+                    return true;
+                }
+            }
+        }
+
+        mapping = null!;
         return false;
     }
 
@@ -647,5 +730,43 @@ public sealed class ProxyRouteService : IProxyRouteService
                 SupportsImage,
                 matchedModelMapping: true);
         }
+    }
+}
+
+internal static class ChannelScopedModelId
+{
+    private const string Prefix = "ocxp-channel-";
+
+    public static string Build(Guid channelId, string model)
+    {
+        return $"{Prefix}{channelId:N}/{model.Trim()}";
+    }
+
+    public static bool TryParse(
+        string? value,
+        out Guid channelId,
+        out string model)
+    {
+        channelId = Guid.Empty;
+        model = string.Empty;
+
+        var normalized = (value ?? string.Empty).Trim();
+        if (!normalized.StartsWith(Prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var separator = normalized.IndexOf('/', Prefix.Length);
+        if (separator < 0
+            || !Guid.TryParseExact(
+                normalized[Prefix.Length..separator],
+                "N",
+                out channelId))
+        {
+            return false;
+        }
+
+        model = normalized[(separator + 1)..].Trim();
+        return model.Length > 0;
     }
 }

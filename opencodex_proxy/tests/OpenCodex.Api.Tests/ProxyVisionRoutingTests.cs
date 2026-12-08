@@ -343,6 +343,59 @@ public sealed class ProxyVisionRoutingTests
     }
 
     [Fact]
+    public async Task ListModelCapabilities_AutoExpandsSharedBareModelAcrossThreeChannels()
+    {
+        var channelA = ChannelEntity(
+            "admin",
+            "anyrouter",
+            0,
+            [ModelConfig("gpt-6.1-sol", "gpt-6.1-sol")],
+            priority: 0);
+        var channelB = ChannelEntity(
+            "admin",
+            "AI福利站",
+            1,
+            [ModelConfig("gpt-6.1-sol", "gpt-6.1-sol")],
+            priority: 1);
+        var channelC = ChannelEntity(
+            "admin",
+            "omniai",
+            2,
+            [ModelConfig("gpt-6.1-sol", "gpt-6.1-sol")],
+            priority: 2);
+        var service = CreateRouteService(channelA, channelB, channelC);
+
+        var models = await service.ListModelCapabilitiesAsync("admin");
+
+        Assert.Equal(4, models.Count);
+        Assert.Equal(
+            new[]
+            {
+                ChannelScopedModelId.Build(channelA.Id, "gpt-6.1-sol"),
+                ChannelScopedModelId.Build(channelB.Id, "gpt-6.1-sol"),
+                ChannelScopedModelId.Build(channelC.Id, "gpt-6.1-sol")
+            }.OrderBy(model => model, StringComparer.Ordinal),
+            models
+                .Where(model => model.Model != "gpt-6.1-sol")
+                .Select(model => model.Model)
+                .OrderBy(model => model, StringComparer.Ordinal));
+        Assert.Single(models, model => model.Model == "gpt-6.1-sol");
+
+        var pinned = await service.ListRouteCandidatesAsync(
+            "admin",
+            ChannelScopedModelId.Build(channelB.Id, "gpt-6.1-sol"));
+        var pinnedRoute = Assert.Single(pinned);
+        Assert.Equal("AI福利站", pinnedRoute.Channel["name"]);
+        Assert.Equal("gpt-6.1-sol", pinnedRoute.UpstreamModel);
+
+        var aggregate = await service.ListRouteCandidatesAsync("admin", "gpt-6.1-sol");
+        Assert.Equal(3, aggregate.Count);
+        Assert.Equal(
+            ["anyrouter", "AI福利站", "omniai"],
+            aggregate.Select(route => route.Channel["name"]?.ToString()));
+    }
+
+    [Fact]
     public async Task ListVisionTransferRoutes_ReturnsConfiguredPrimary_IgnoringOtherVisionModels()
     {
         var primary = ChannelEntity("admin", "primary", 0, [ModelConfig("text-model", "text-upstream")]);
