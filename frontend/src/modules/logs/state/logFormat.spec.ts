@@ -4,6 +4,7 @@ import {
   formatApiKeyName,
   formatApiKeyOptionLabel,
   formatChannelName,
+  formatInboundModel,
   formatChannelOptionLabel,
   formatCompactNumber,
   formatCost,
@@ -95,6 +96,23 @@ describe("Key / 渠道 / 选项文案", () => {
     expect(formatChannelName({ channel_name: " 主渠道 " })).toBe("主渠道");
     expect(formatChannelName({ channel_id: "c-1" })).toBe("c-1");
     expect(formatChannelName(null)).toBe("");
+  });
+
+  it("入站模型将渠道作用域 ID 替换为渠道名，不带 ID", () => {
+    const model = "ocxp-channel-edge-channel_A7/gpt-6.1-sol";
+    expect(formatInboundModel({ model, channel_name: " AI福利站 " })).toBe("AI福利站/gpt-6.1-sol");
+    expect(formatInboundModel({ model, channel_id: "edge-channel_A7" })).toBe("gpt-6.1-sol");
+    expect(formatInboundModel({ model })).toBe("gpt-6.1-sol");
+    expect(formatInboundModel({
+      model: "ocxp-channel-0123456789abcdef0123456789abcdef/gpt-6.1-sol",
+      channel_id: "01234567-89ab-cdef-0123-456789abcdef"
+    })).toBe("gpt-6.1-sol");
+    expect(formatInboundModel({ model: "gpt-6.1-sol", channel_name: "AI福利站" })).toBe("gpt-6.1-sol");
+    expect(formatInboundModel({
+      model: "ocxp-channel-other-id/gpt-6.1-sol",
+      channel_id: "current-id",
+      channel_name: "AI福利站"
+    })).toBe("ocxp-channel-other-id/gpt-6.1-sol");
   });
 
   it("下拉选项值/文案同时兼容对象与纯值", () => {

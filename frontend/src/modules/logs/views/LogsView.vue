@@ -467,7 +467,7 @@
             <div v-else-if="column.key === 'model'" class="log-cell-stack">
               <div class="log-cell-stack__line">
                 <span class="log-cell-stack__label">入站:</span>
-                <span class="log-cell-stack__value">{{ row.model || "-" }}</span>
+                <span class="log-cell-stack__value">{{ formatInboundModel(row) || "-" }}</span>
               </div>
               <div class="log-cell-stack__line">
                 <span class="log-cell-stack__label">上游:</span>
@@ -544,8 +544,8 @@
 
           <div class="log-mobile-card__model">
             <div>
-              <strong>{{ row.model || "-" }}</strong>
-              <span v-if="row.upstream_model && row.upstream_model !== row.model">
+              <strong>{{ formatInboundModel(row) || "-" }}</strong>
+              <span v-if="row.upstream_model && row.upstream_model !== formatInboundModel(row)">
                 → {{ row.upstream_model }}
               </span>
             </div>
@@ -670,7 +670,7 @@
             <el-descriptions-item label="Turn ID">{{ selectedLog.conversation_turn_id || "-" }}</el-descriptions-item>
             <el-descriptions-item label="窗口 ID">{{ selectedLog.conversation_window_id || "-" }}</el-descriptions-item>
             <el-descriptions-item label="上一响应">{{ selectedLog.previous_response_id || "-" }}</el-descriptions-item>
-            <el-descriptions-item label="模型">{{ selectedLog.model }}</el-descriptions-item>
+            <el-descriptions-item label="模型">{{ formatInboundModel(selectedLog) }}</el-descriptions-item>
             <el-descriptions-item label="上游模型">{{ selectedLog.upstream_model }}</el-descriptions-item>
             <el-descriptions-item label="上游响应模型">{{ selectedLog.upstream_response_model || "—" }}</el-descriptions-item>
             <el-descriptions-item label="渠道">{{ formatChannelName(selectedLog) || "-" }}</el-descriptions-item>
@@ -776,6 +776,7 @@ import {
   formatChannelName,
   formatChannelOptionLabel,
   formatCost,
+  formatInboundModel,
   formatLatencyValue,
   formatLogCell,
   formatRequestStatus,

@@ -84,6 +84,17 @@ export function formatChannelName(row: LogEventRecord | null | undefined): strin
   return row.channel_id ? String(row.channel_id) : "";
 }
 
+export function formatInboundModel(row: LogEventRecord | null | undefined): string {
+  const model = String(row?.model || "").trim();
+  const match = /^ocxp-channel-([^/]+)\/(.+)$/.exec(model);
+  if (!match) return model;
+  const channelId = String(row?.channel_id || "").trim();
+  const normalizeChannelId = (value: string) => value.replaceAll("-", "").toLowerCase();
+  if (channelId && normalizeChannelId(match[1]) !== normalizeChannelId(channelId)) return model;
+  const channelName = String(row?.channel_name || "").trim();
+  return channelName ? channelName + "/" + match[2] : match[2];
+}
+
 export function formatTime(timestamp: unknown): string {
   return formatUnixSeconds(timestamp as number | string | null | undefined);
 }
