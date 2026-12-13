@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using OpenCodex.Core.Errors;
 using OpenCodex.Core.Services.MultiAgent;
 using OpenCodex.CoreBase.Abstractions;
@@ -10,6 +11,46 @@ public sealed class NativeClientSessionStoreTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "ocxp-native-session-" + Guid.NewGuid().ToString("N"));
     private readonly Guid _owner = Guid.NewGuid();
+
+    /// <summary>
+    /// 组清单未命中仍恢复磁盘身份与已提交响应，不把原兼容读取改成严格拒绝。
+    /// </summary>
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("json")]
+    [InlineData("version")]
+    [InlineData("owner")]
+    public async Task InvalidGroupManifestKeepsDiskSessionAndReplayRecovery(string kind)
+    {
+        using (var store = Store())
+        {
+            var session = await Resolve(store);
+            var request = await store.ProjectRequestAsync(session, Request("question"), "turn", default);
+            await store.CommitResponseAsync(session, request, Response("r1", "answer"), default);
+        }
+        var manifest = Assert.Single(Directory.GetFiles(_directory, "group.json", SearchOption.AllDirectories));
+        if (kind == "missing") File.Delete(manifest);
+        else if (kind == "json") await File.WriteAllTextAsync(manifest, "not-json");
+        else
+        {
+            var value = JsonNode.Parse(await File.ReadAllTextAsync(manifest))!.AsObject();
+            if (kind == "version") value["Version"] = 999;
+            else value["Owner"] = Guid.NewGuid().ToString();
+            await File.WriteAllTextAsync(manifest, value.ToJsonString());
+        }
+        using var restarted = Store();
+        var restored = Assert.IsType<NativeClientSession>(await restarted.TryGetAsync(_owner, "root", default));
+        Assert.Equal(_owner, restored.Owner);
+        Assert.Equal("root", restored.ThreadId);
+        Assert.Equal("root", restored.RootThreadId);
+        Assert.Equal("/root", restored.AgentName);
+        Assert.Equal(1, restored.MaxConcurrentSubagents);
+        var replay = await restarted.ProjectRequestAsync(restored, Request("question"), "turn", default);
+        Assert.Equal("r1", replay.ReplayResponse!["id"]);
+        Assert.Contains("answer", WebSearchPayload.JsonDumps(replay.ReplayResponse), StringComparison.Ordinal);
+        await using var lease = await restarted.AcquireRequestAsync(restored, default);
+        Assert.False(lease.Token.IsCancellationRequested);
+    }
 
     [Fact]
     public async Task FullClientHistoryReplacesPreviousHistoryIncludingForkAndCompactionWrappers()

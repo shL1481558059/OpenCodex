@@ -15,16 +15,16 @@ export interface OffPeakWindowDraft {
 
 export interface ModelEditorTierDraft {
   up_to: number | null;
-  unit_price: number;
+  unit_price: number | null;
 }
 
 export interface ModelEditorPricingRuleDraft {
   billing_item: string;
   billing_mode: string;
-  unit_price: number;
+  unit_price: number | null;
   tiers: ModelEditorTierDraft[];
   off_peak_enabled: boolean;
-  off_peak_unit_price: number;
+  off_peak_unit_price: number | null;
   off_peak_tiers: ModelEditorTierDraft[];
   enabled: boolean;
 }
@@ -48,7 +48,11 @@ export interface ModelEditorDraft {
   match_pattern: string;
   match_patterns: string[];
   enabled: boolean;
-  capabilities: Record<string, unknown>;
+  /** 工厂已归一化这两个编辑字段，其他能力扩展仍原样保留。 */
+  capabilities: Record<string, unknown> & {
+    supports_image: boolean;
+    context_window: number | null;
+  };
   agent_simulation: string;
   pricing: ModelEditorPricingDraft;
   request_model?: string;

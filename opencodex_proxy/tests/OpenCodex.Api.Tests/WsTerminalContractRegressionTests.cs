@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using OpenCodex.Api.Services;
 using OpenCodex.Core.Services.MultiAgent;
 using OpenCodex.CoreBase.Abstractions;
 using OpenCodex.CoreBase.Domain.Proxy;
@@ -620,11 +621,10 @@ public sealed class WsTerminalContractRegressionTests
     {
         // Read once while the explicit emit gate is blocked. This is not task-status polling.
         // Awaiting the request task prevents client-close cancellation from hiding a late terminal.
-        var state = CapturedServiceState(serviceOperation);
-        var activeField = Assert.Single(state.GetType().GetFields(InstanceFields)
-            .Where(field => typeof(Task).IsAssignableFrom(field.FieldType)
-                && field.Name.Contains("active", StringComparison.OrdinalIgnoreCase)));
-        return Assert.IsAssignableFrom<Task>(activeField.GetValue(state));
+        var state = CapturedConnectionState(serviceOperation);
+        var active = state.GetType().GetProperty("Active", InstanceFields)
+            ?? throw new InvalidOperationException("The connection active-task property was not found.");
+        return Assert.IsAssignableFrom<Task>(active.GetValue(state));
     }
 
     private static object CapturedServiceState(Task serviceOperation)
@@ -640,15 +640,16 @@ public sealed class WsTerminalContractRegressionTests
 
     private static SnapshotReservation CapturedIdentityReservation(Task serviceOperation)
     {
-        var matches = new List<SnapshotReservation>();
-        foreach (var owner in CompilerCaptures(CapturedServiceState(serviceOperation)))
-            foreach (var field in owner.GetType().GetFields(InstanceFields))
-                if (field.FieldType == typeof(SnapshotReservation)
-                    && field.Name.Contains("identityReservation", StringComparison.OrdinalIgnoreCase)
-                    && field.GetValue(owner) is SnapshotReservation reservation)
-                    matches.Add(reservation);
-        return Assert.Single(matches);
+        var state = CapturedConnectionState(serviceOperation);
+        var reservation = state.GetType().GetProperty("IdentityReservation", InstanceFields)
+            ?? throw new InvalidOperationException("The connection identity property was not found.");
+        return Assert.IsType<SnapshotReservation>(reservation.GetValue(state));
     }
+
+    private static object CapturedConnectionState(Task serviceOperation) =>
+        Assert.Single(CompilerCaptures(CapturedServiceState(serviceOperation)), owner =>
+            owner.GetType().DeclaringType == typeof(MultiAgentResponseService)
+            && owner.GetType().Name == "ResponsesWebSocketState");
 
     private static IEnumerable<object> CompilerCaptures(object root)
     {
@@ -663,7 +664,18 @@ public sealed class WsTerminalContractRegressionTests
             {
                 var value = field.GetValue(owner);
                 var child = value is Delegate nested ? nested.Target : value;
-                if (child is not null && child.GetType().IsDefined(typeof(CompilerGeneratedAttribute), inherit: false))
+                if (child is null) continue;
+                var type = child.GetType();
+                if (child is Task task)
+                {
+                    var stateField = task.GetType().GetFields(InstanceFields).SingleOrDefault(candidate =>
+                        candidate.Name == "StateMachine" && typeof(IAsyncStateMachine).IsAssignableFrom(candidate.FieldType));
+                    if (stateField?.GetValue(task) is { } taskState) captures.Push(taskState);
+                }
+                else if (type.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false)
+                    || type.DeclaringType == typeof(MultiAgentResponseService)
+                        && type.Name is "ResponsesWebSocketSession" or "ResponsesWebSocketState"
+                    || type.Namespace == typeof(TaskAwaiter).Namespace && typeof(INotifyCompletion).IsAssignableFrom(type))
                     captures.Push(child);
             }
         }

@@ -13,6 +13,10 @@ public sealed class ConvertedStreamResult
     internal ConverterText CreateTextParts()=>SharedCapture?.CreateConverterText() ?? new(new StreamCaptureBudget(int.MaxValue,int.MaxValue));
     public Dictionary<string, object?>? UpstreamResponse { get; set; }
 
+    /// <summary>
+    /// 向 Responses 的转换器用此标记检查完整来源；其他孤立方向保留原未填充语义。
+    /// 生产请求另由 StreamResponseCapture 的终帧证据校验，不机械统一为成功。
+    /// </summary>
     internal bool UpstreamCompleted { get; set; }
 
     internal IReadOnlyDictionary<string, ResponsesToolCallMapping>? ToolCallMappings { get; set; }
@@ -41,6 +45,29 @@ public static partial class SseStreamConverter
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
+
+    /// <summary>
+    /// 递归复制反向流工具参数的字典和列表；标量及其他对象保持原值，不扩大转换范围。
+    /// </summary>
+    private static object? NormalizeJsonValue(object? value)
+    {
+        if (value is Dictionary<string, object?> dict)
+        {
+            var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var (key, val) in dict)
+            {
+                result[key] = NormalizeJsonValue(val);
+            }
+            return result;
+        }
+
+        if (value is List<object?> list)
+        {
+            return list.Select(NormalizeJsonValue).ToList();
+        }
+
+        return value;
+    }
 
     /// <summary>
     /// 当 text.format.type == "json_schema" 且上游返回纯文本时，
@@ -111,6 +138,9 @@ public static partial class SseStreamConverter
 
 internal sealed class ToolCallAggregate(ConvertedStreamResult? result=null)
 {
+    // Responses 输出状态与同一工具的参数聚合共享所有权，跳过工具时不创建。
+    internal ToolStreamState? ResponsesState { get; set; }
+    internal ConverterFragments? BufferedArgumentDeltas { get; set; }
     private readonly ConverterArguments _arguments=result?.SharedCapture?.CreateArguments() ?? new(new StreamCaptureBudget(int.MaxValue,int.MaxValue));
     public int ArgumentsLength=>_arguments.Length;
     public void AppendArguments(string value,CapturedTextSlice? slice=null)=>_arguments.Append(value,slice);
@@ -131,4 +161,28 @@ internal sealed class ToolStreamState
     public string ArgumentField { get; set; } = "arguments";
     public ApplyPatchJsonDeltaDecoder? ApplyPatchDecoder { get; set; }
     public ConverterArguments? DecodedInputBuilder { get; set; }
+}
+
+/// <summary>
+/// 同一来源 block 的元数据、参数缓冲和输出状态只有一个所有者；重复 start 不重置缓冲/索引。
+/// </summary>
+internal sealed class CanonicalStreamBlockState(Dictionary<string, object?> block)
+{
+    internal Dictionary<string, object?> Block { get; set; } = block;
+    internal ConverterText? InputJsonParts { get; set; }
+    internal ToolStreamState? ResponsesState { get; set; }
+    internal int? ChatToolIndex { get; set; }
+}
+
+/// <summary>
+/// Responses 来源工具的共同事实；目标索引归各转换器分配，生命周期不在此统一。
+/// </summary>
+internal sealed class CanonicalResponsesToolState
+{
+    internal int TargetIndex { get; set; }
+    internal string CallId { get; set; } = string.Empty;
+    internal string Name { get; set; } = string.Empty;
+    internal ResponsesToolCallKind CallKind { get; set; } = ResponsesToolCallKind.Function;
+    internal bool ArgumentsDeltaEmitted { get; set; }
+    internal bool IsMcp { get; set; }
 }

@@ -5,6 +5,16 @@ namespace OpenCodex.ProtocolConversion.Models;
 
 public sealed class CanonicalResponse
 {
+    /// <summary>
+    /// 生产入口保留的 wire 身份，不参与公共 Canonical 序列化或覆盖公开调用方的模型字段。
+    /// </summary>
+    internal CanonicalResponseWireIdentity? WireIdentity { get; init; }
+    /// <summary>
+    /// 内部出站保留非字符串正文的原值；公开模型及生产读取仍以 Text 为准。
+    /// </summary>
+    internal CanonicalWireValue? WireText { get; init; }
+    internal CanonicalWireValue? WireError { get; init; }
+    internal IReadOnlyList<object?>? WireAnnotations { get; init; }
     public ProtocolKind? SourceProtocol { get; init; }
     public required string Id { get; init; }
     public string? Model { get; init; }
@@ -26,8 +36,13 @@ public sealed class CanonicalResponse
     public Dictionary<string, JsonElement>? ExtensionData { get; init; }
 }
 
+internal readonly record struct CanonicalResponseWireIdentity(object? Id, object? Model, object? Created);
+
 public sealed class CanonicalToolResult
 {
+    internal CanonicalWireValue? WireId { get; init; }
+    internal CanonicalWireValue? WireOutput { get; init; }
+    internal CanonicalWireValue? WireIsError { get; init; }
     public required string Id { get; init; }
     public JsonElement Output { get; init; }
     public bool? IsError { get; init; }

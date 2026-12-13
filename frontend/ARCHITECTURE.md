@@ -8,7 +8,7 @@
 - Vue 3 Composition API + TypeScript（`allowJs` 渐进迁移）+ Vite
 - Vue Router（history 模式，`BASE_URL = /admin/`）
 - Pinia（跨页面客户端状态）
-- TanStack Vue Query（服务端数据读取/缓存）
+- TanStack Vue Query（已接入模块的服务端数据读取/缓存；其余模块沿现有数据 composable 渐进迁移）
 - Element Plus（按组件注册）、ECharts（按能力注册）、Tauri（桌面端）
 
 四条硬性原则：
@@ -80,7 +80,7 @@ modules/<domain>/
 
 | 状态类型 | 唯一事实来源 | 放置位置 | 典型例子 |
 |---|---|---|---|
-| 服务端数据 | Query 缓存（queryKey 必须带账号作用域） | `modules/*/api` + `useQuery`/composable | 仪表盘统计等 Query 数据 |
+| 服务端数据 | 已接入模块使用 Query 缓存；其他模块使用领域数据 composable 的已提交快照 | `modules/*/api` + 领域 data composable / `useQuery` | dashboard Query；渠道、日志与目录数据快照 |
 | 跨页面客户端状态 | Pinia store | `app/stores`、`modules/*/stores` | 登录态、主题、权限 |
 | 页面草稿/瞬时 UI | 组件或 composable 内的 ref/reactive | `modules/*/composables` | 编辑表单、抽屉开关、筛选草稿 |
 | 可分享的视图状态 | URL（route query/param） | 路由 + 序列化函数（带单测） | 日志页码/筛选、仪表盘时间范围 |
@@ -91,7 +91,9 @@ modules/<domain>/
 - **禁止先改已提交状态再保存**：任何乐观更新必须有失败回滚，或改为「保存成功后再应用」。
 - **列表刷新不覆盖草稿**：刷新列表只替换服务端数据；正在编辑的草稿保持。
 - **URL 状态必须可序列化/可恢复**：筛选等复杂对象用显式 `parseXxxQuery`/`toXxxQuery` 纯函数，便于测试。
-- Query 只用于服务端数据；不要把 Query 缓存当成本地 UI 状态的中转站。
+- Query 只用于已接入模块的服务端数据；不要把 Query 缓存当成本地 UI 状态的中转站。
+- **渐进接入**：当前生产 `useQuery` 位于 dashboard；其他模块保持已有请求取消、动作代次和原子快照，
+  不为满足目标结构强行全站接入 Query。同一模块的服务端数据不能同时由 Query 和另一份可变快照独立管理。
 - **账号隔离**：Query key 必须包含账号作用域（如 `session.queryScopeKey`）；退出登录、401 失效或切换账号时，
   `app/query-client.ts` 注册的回调会取消在途查询并清空缓存，避免上一账号的数据展示给新账号。
 - **原子提交**：同一视图的多个关联请求（如日志列表 + 统计）必须全部成功后才统一写入页面状态；

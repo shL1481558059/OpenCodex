@@ -50,6 +50,103 @@ public sealed class ObservabilityServiceTests
             new ServiceCollection().AddMemoryCache().BuildServiceProvider().GetRequiredService<IMemoryCache>());
     }
 
+    /// <summary>
+    /// 五种统计入口共享半开时间窗与 owner/request_type 口径，输入筛选不能被改写。
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void StatisticsEndpoints_PreserveWindowScopeAndExplicitDiagnosticFilters(bool nonAdmin, bool diagnostic)
+    {
+        var workerId = Guid.NewGuid();
+        var dbPath = Path.Combine(Path.GetTempPath(), "opencodex-api-tests", $"{Guid.NewGuid():N}.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            context.Database.Migrate();
+            context.Users.AddRange(
+                new User { Id = AdminUserId, Username = "admin", PasswordHash = "hash", Role = "superadmin", Enabled = true },
+                new User { Id = workerId, Username = "worker", PasswordHash = "hash", Role = "user", Enabled = true });
+            (Guid Owner, double Created, string Model, string Type, int Status, int Input, int Output, double Cost)[] rows =
+            [
+                (AdminUserId, 1000, "selected", ProxyRequestTypes.Main, 200, 2, 3, 1),
+                (workerId, 1030, "selected", ProxyRequestTypes.Main, 502, 5, 7, 2),
+                (AdminUserId, 1060, "selected", ProxyRequestTypes.Main, 200, 31, 0, 8),
+                (AdminUserId, 999, "selected", ProxyRequestTypes.Main, 200, 37, 0, 9),
+                (AdminUserId, 1010, "selected", ProxyRequestTypes.Diagnostic, 200, 13, 0, 4),
+                (workerId, 1015, "selected", ProxyRequestTypes.Diagnostic, 502, 19, 0, 3),
+                (workerId, 1020, "selected", ProxyRequestTypes.Attempt, 502, 17, 0, 6),
+                (AdminUserId, 1040, "selected", ProxyRequestTypes.Attempt, 502, 23, 0, 5),
+                (AdminUserId, 1010, "other", ProxyRequestTypes.Main, 200, 29, 0, 7)
+            ];
+            foreach (var row in rows)
+            {
+                context.RequestLogs.Add(new RequestLog
+                {
+                    Id = Guid.NewGuid(),
+                    RequestId = Guid.NewGuid().ToString(),
+                    OwnerUserId = row.Owner,
+                    CreatedAt = row.Created,
+                    Model = row.Model,
+                    RequestType = row.Type,
+                    StatusCode = row.Status,
+                    LifecycleStatus = row.Status == 200 ? ProxyRequestLifecycleStatus.Success : ProxyRequestLifecycleStatus.Failed,
+                    Error = row.Status == 200 ? null : "failed",
+                    InputTokens = row.Input,
+                    OutputTokens = row.Output,
+                    Cost = row.Cost,
+                    CostCurrency = "USD"
+                });
+            }
+            context.SaveChanges();
+        }
+        var filters = new Dictionary<string, object?> { ["model"] = "selected" };
+        if (diagnostic) filters["request_type"] = ProxyRequestTypes.Diagnostic;
+        if (nonAdmin) filters["owner_username"] = "admin";
+        var originalFilters = JsonSerializer.Serialize(filters);
+        var service = CreateService(dbPath,
+            currentUserId: nonAdmin ? workerId : AdminUserId,
+            currentUsername: nonAdmin ? "worker" : "admin",
+            currentRole: nonAdmin ? "user" : "superadmin");
+
+        var full = service.ReadStats("custom", 1000, 1060, filters);
+        var summary = service.ReadStatsSummary("custom", 1000, 1060, filters);
+        var points = service.ReadStatsTimeseries("custom", 1000, 1060, filters);
+        var models = service.ReadStatsModelDistribution("custom", 1000, 1060, filters);
+        var errors = service.ReadStatsErrorDistribution("custom", 1000, 1060, filters);
+
+        Assert.True(full.Succeeded);
+        Assert.True(summary.Succeeded);
+        Assert.True(points.Succeeded);
+        Assert.True(models.Succeeded);
+        Assert.True(errors.Succeeded);
+        var expectedCount = nonAdmin ? 1 : 2;
+        var expectedInput = diagnostic ? nonAdmin ? 19 : 32 : nonAdmin ? 5 : 7;
+        var expectedOutput = diagnostic ? 0 : nonAdmin ? 7 : 10;
+        var expectedCost = diagnostic ? nonAdmin ? 3d : 7d : nonAdmin ? 2d : 3d;
+        Assert.Equal(expectedCount, summary.Payload!.RequestCount);
+        Assert.Equal(expectedInput, summary.Payload.InputTokens);
+        Assert.Equal(expectedOutput, summary.Payload.OutputTokens);
+        Assert.Equal(expectedCost, summary.Payload.Cost);
+        var point = Assert.Single(points.Payload!);
+        Assert.Equal(expectedInput, point.InputTokens);
+        Assert.Equal(expectedOutput, point.OutputTokens);
+        Assert.Equal(expectedCost, point.Cost);
+        var model = Assert.Single(models.Payload!);
+        Assert.Equal("selected", model.Model);
+        Assert.Equal(expectedCount, model.Count);
+        var error = Assert.Single(errors.Payload!);
+        Assert.Equal(502, error.StatusCode);
+        Assert.Equal(1, error.Count);
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(full.Payload!.Summary), JsonSerializer.SerializeToElement(summary.Payload)));
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(full.Payload.Points), JsonSerializer.SerializeToElement(points.Payload)));
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(full.Payload.ModelDistribution), JsonSerializer.SerializeToElement(models.Payload)));
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(full.Payload.ErrorDistribution), JsonSerializer.SerializeToElement(errors.Payload)));
+        Assert.Equal(originalFilters, JsonSerializer.Serialize(filters));
+    }
+
     [Fact]
     public void LogsAndApiKeyFilterOptionsExposeApiKeyName()
     {

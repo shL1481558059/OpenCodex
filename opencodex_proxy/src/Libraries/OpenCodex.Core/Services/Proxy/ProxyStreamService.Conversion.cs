@@ -301,6 +301,7 @@ public sealed partial class ProxyStreamService
         }
     }
 
+    /// <summary>来源终帧证据由统一 capture 校验，提前结束不能被目标正常终帧掩盖。</summary>
     private static async IAsyncEnumerable<SseEvent> ValidateUpstreamCompletion(
         IAsyncEnumerable<SseFrame> lines,
         StreamResponseCapture capture,
@@ -318,6 +319,10 @@ public sealed partial class ProxyStreamService
         }
     }
 
+    /// <summary>
+    /// 元组按客户入口/上游渠道排序，实际转换方向为上游→客户；六方向直接调度唯一 Frames 内核。
+    /// 本层保留 tool skip/续接序号/usage 的原装配，不经过兼容字符串入口或第二转换图。
+    /// </summary>
     private static IAsyncEnumerable<SseFrame> ConvertRound(
         ProxyStreamContext context,
         IAsyncEnumerable<SseEvent> lines,

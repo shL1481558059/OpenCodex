@@ -1,6 +1,5 @@
 import { computed, onScopeDispose, reactive, ref, watch, type Ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ElMessage } from "element-plus/es/components/message/index.mjs";
 import { isAbortError, toErrorMessage } from "@/shared/http/client";
 import { createRequestScope } from "@/shared/utils/async";
 import { deleteModelInfo, listModelInfos, type ModelInfo } from "../api/modelCatalog";
@@ -19,6 +18,11 @@ import {
   type ModelCatalogQueryState,
 } from "../state/modelCatalogQuery";
 
+export interface UseModelCatalogModelsOptions {
+  onSuccess: (message: string) => void;
+  onError: (message: string) => void;
+}
+
 /**
  * 模型列表：服务端筛选 + 客户端分页 + URL 视图状态。
  *
@@ -27,7 +31,7 @@ import {
  * - 列表请求可被下一次筛选/刷新替代：AbortController 取消 + 代次守卫丢弃旧响应。
  * - 保存成功后的回填只替换单行服务端数据，再由调用方重新查询确认。
  */
-export function useModelCatalogModels() {
+export function useModelCatalogModels(options: UseModelCatalogModelsOptions) {
   const route = useRoute();
   const router = useRouter();
 
@@ -87,7 +91,7 @@ export function useModelCatalogModels() {
       return true;
     } catch (error) {
       if (isAbortError(error) || current !== generation || disposed) return false;
-      ElMessage.error(toErrorMessage(error));
+      options.onError(toErrorMessage(error));
       return false;
     } finally {
       if (current === generation) modelsLoading.value = false;
@@ -193,11 +197,11 @@ export function useModelCatalogModels() {
       if (disposed) return false;
       await load();
       if (disposed) return false;
-      ElMessage.success(model.enabled === false ? "模型已删除" : "模型已停用");
+      options.onSuccess(model.enabled === false ? "模型已删除" : "模型已停用");
       return true;
     } catch (error) {
       if (isAbortError(error)) return false;
-      ElMessage.error(toErrorMessage(error));
+      options.onError(toErrorMessage(error));
       return false;
     }
   }

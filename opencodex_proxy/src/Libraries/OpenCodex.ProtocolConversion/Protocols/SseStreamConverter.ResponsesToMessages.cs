@@ -62,6 +62,10 @@ public static partial class SseStreamConverter
         await foreach (var frame in ResponsesToMessagesFrames(upstreamEvents, model, result, SkipToolNames, SkipMessageStart, cancellationToken)) yield return frame.WireText;
     }
 
+    /// <summary>
+    /// Responses 工具事实复用共同类型状态，Messages block/原生 MCP use-result/终帧保持目标语义。
+    /// 来源解析、目标写出与参数片段各有所有者，不统一其他目标的拒绝或关闭规则。
+    /// </summary>
     internal static async IAsyncEnumerable<SseFrame> ResponsesToMessagesFrames(
         IAsyncEnumerable<SseEvent> upstreamEvents,
         string? model,
@@ -89,7 +93,7 @@ public static partial class SseStreamConverter
         var textStarted = false;
         var textIndex = (int?)null;
 
-        var toolStates = new Dictionary<int, ResponsesToMessagesToolState>();
+        var toolStates = new Dictionary<int, CanonicalResponsesToolState>();
         var outputByIndex = new SortedDictionary<int, Dictionary<string, object?>>();
         var pendingToolUseCount = 0;
         var responseAccumulator = result.SharedCapture?.Accumulator as ResponsesStreamResponseAccumulator ?? new ResponsesStreamResponseAccumulator(
@@ -379,9 +383,9 @@ public static partial class SseStreamConverter
                 }
 
                 var blockIndex = AllocateBlockIndex();
-                toolStates[outputIndex] = new ResponsesToMessagesToolState
+                toolStates[outputIndex] = new CanonicalResponsesToolState
                 {
-                    BlockIndex = blockIndex,
+                    TargetIndex = blockIndex,
                     CallId = callId,
                     Name = toolName,
                     CallKind = isMcpCall
@@ -441,7 +445,7 @@ public static partial class SseStreamConverter
 
                 yield return Emit("content_block_delta", new Dictionary<string, object?>
                 {
-                    ["index"] = state.BlockIndex,
+                    ["index"] = state.TargetIndex,
                     ["delta"] = new Dictionary<string, object?>
                     {
                         ["type"] = "input_json_delta",
@@ -494,10 +498,10 @@ public static partial class SseStreamConverter
                     var normalizedInput = ProtocolConverter.IsApplyPatchPublic(state.Name) && input is string patch
                         ? new Dictionary<string, object?> { ["patch"] = patch }
                         : input;
-                    var argumentsJson = JsonSerializer.Serialize(NormalizeJsonValueForMessages(normalizedInput), JsonOptions);
+                    var argumentsJson = JsonSerializer.Serialize(NormalizeJsonValue(normalizedInput), JsonOptions);
                     yield return Emit("content_block_delta", new Dictionary<string, object?>
                     {
-                        ["index"] = state.BlockIndex,
+                        ["index"] = state.TargetIndex,
                         ["delta"] = new Dictionary<string, object?>
                         {
                             ["type"] = "input_json_delta",
@@ -511,7 +515,7 @@ public static partial class SseStreamConverter
                 {
                     yield return Emit("content_block_delta", new Dictionary<string, object?>
                     {
-                        ["index"] = state.BlockIndex,
+                        ["index"] = state.TargetIndex,
                         ["delta"] = new Dictionary<string, object?>
                         {
                             ["type"] = "input_json_delta",
@@ -728,26 +732,6 @@ public static partial class SseStreamConverter
         return "end_turn";
     }
 
-    private static object? NormalizeJsonValueForMessages(object? value)
-    {
-        if (value is Dictionary<string, object?> dict)
-        {
-            var result = new Dictionary<string, object?>(StringComparer.Ordinal);
-            foreach (var (key, val) in dict)
-            {
-                result[key] = NormalizeJsonValueForMessages(val);
-            }
-            return result;
-        }
-
-        if (value is List<object?> list)
-        {
-            return list.Select(NormalizeJsonValueForMessages).ToList();
-        }
-
-        return value;
-    }
-
     private static bool TryConvertResponsesAnnotationToAnthropic(
         Dictionary<string, object?> annotation,
         out Dictionary<string, object?> citation)
@@ -775,7 +759,7 @@ public static partial class SseStreamConverter
 
         var text = value is string stringValue
             ? stringValue
-            : JsonSerializer.Serialize(NormalizeJsonValueForMessages(value), JsonOptions);
+            : JsonSerializer.Serialize(NormalizeJsonValue(value), JsonOptions);
         return new List<object?>
         {
             new Dictionary<string, object?>
@@ -785,14 +769,4 @@ public static partial class SseStreamConverter
             }
         };
     }
-}
-
-internal sealed class ResponsesToMessagesToolState
-{
-    public int BlockIndex { get; set; }
-    public string CallId { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    public ResponsesToolCallKind CallKind { get; set; } = ResponsesToolCallKind.Function;
-    public bool ArgumentsDeltaEmitted { get; set; }
-    public bool IsMcp { get; set; }
 }

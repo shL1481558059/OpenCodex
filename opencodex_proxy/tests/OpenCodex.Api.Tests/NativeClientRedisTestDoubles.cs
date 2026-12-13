@@ -28,6 +28,7 @@ internal sealed class RecordingRedisConnectionProvider : IRedisConnectionProvide
     public bool StripGenerationOnRead { get; set; }
     public TimeSpan SetDelay { get; set; }
     public Task? DelaySetsUntil { get; set; }
+    public Action? OnSet { get; set; }
     public int SetCount { get; private set; }
     public int DeleteCount { get; private set; }
     public int IgnoredDeleteCount { get; private set; }
@@ -58,6 +59,7 @@ internal sealed class RecordingRedisConnectionProvider : IRedisConnectionProvide
 
     internal async Task<bool> SetAsync(string key, string value, Expiration expiry)
     {
+        OnSet?.Invoke();
         if (DelaySetsUntil is not null) await DelaySetsUntil;
         if (SetDelay > TimeSpan.Zero) await Task.Delay(SetDelay);
         if (ThrowOnSet) throw new RedisException("injected set failure");

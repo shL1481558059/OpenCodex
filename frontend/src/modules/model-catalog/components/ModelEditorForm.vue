@@ -169,12 +169,14 @@
   </el-form>
 </template>
 
-<script setup>
-import { computed, onBeforeUnmount, ref } from "vue";
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, type PropType } from "vue";
 import { Delete, Plus } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus/es/components/message/index.mjs";
 import { ElRadioButton, ElRadioGroup } from "element-plus/es/components/radio/index.mjs";
 import ModelTierEditor from "./ModelTierEditor.vue";
+import type { ModelProvider } from "../api/modelCatalog";
+import type { ModelEditorDraft } from "../types";
 import { changeModelMatchType, MODEL_BILLING_ITEMS } from "../state/modelEditorState.js";
 import {
   OFF_PEAK_TIME_OPTIONS, OFF_PEAK_TIME_ZONES, OFF_PEAK_WEEKDAYS,
@@ -182,12 +184,12 @@ import {
 } from "../state/pricingOffPeak.js";
 
 const props = defineProps({
-  draft: { type: Object, required: true },
-  providers: { type: Array, default: () => [] },
+  draft: { type: Object as PropType<ModelEditorDraft>, required: true },
+  providers: { type: Array as PropType<Partial<Pick<ModelProvider, "code" | "name">>[]>, default: () => [] },
   channel: Boolean,
   isMobile: Boolean
 });
-const catalogText = defineModel("catalogText", { type: String, default: "{}" });
+const catalogText = defineModel<string>("catalogText", { type: String, default: "{}" });
 const billingModes = [
   { value: "per_request", label: "按次" },
   { value: "per_million_tokens", label: "每百万 token" },
@@ -198,7 +200,8 @@ const now = ref(Date.now());
 const clock = setInterval(() => { now.value = Date.now(); }, 30000);
 onBeforeUnmount(() => clearInterval(clock));
 const offPeakEnabled = computed(() => offPeakConfigured(props.draft.pricing));
-const billingLabel = (value) => MODEL_BILLING_ITEMS.find((item) => item.value === value)?.label || value;
+const billingLabel = (value: string) => MODEL_BILLING_ITEMS.find((item) => item.value === value)?.label || value;
+/** 保留共享表单的原 UI 输入反馈，不改变草稿或上层保存边界。 */
 function fillDiscount() {
   const changed = applyOffPeakDiscount(props.draft.pricing.rules, discount.value);
   if (!changed) ElMessage.warning("先为需要打折的计费项打开峰谷开关");

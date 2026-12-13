@@ -45,6 +45,9 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
         _channels = channels;
     }
 
+    /// <summary>
+    /// 校验并钳制草稿后单次发现模型，保留环境占位符、公网地址及原上游错误边界。
+    /// </summary>
     public async Task<ApiOpResult<DiscoverModelsResponse>> DiscoverModelsAsync(
         IReadOnlyDictionary<string, object?> body,
         CancellationToken cancellationToken)
@@ -81,6 +84,9 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
         }
     }
 
+    /// <summary>
+    /// 透明观察原始上游并输出诊断流，保留明确错误终态、取消传播和最终日志顺序。
+    /// </summary>
     public async Task StreamTestChannelAsync(
         IReadOnlyDictionary<string, object?> body,
         SessionUser user,
@@ -174,18 +180,7 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
                         upstreamResponse = responseCapture
                             .Complete(captureTermination)
                             .Response;
-                        return BuildTestCompletedEvent(
-                            started,
-                            statusCode,
-                            compatibleRequest,
-                            upstreamResponse,
-                            null,
-                            errorResponse,
-                            originalModel,
-                            upstreamModel,
-                            channelId,
-                            channelType,
-                            error);
+                        return BuildCompletedEvent();
                     },
                     cancellationToken),
                 static line => line.Trim().Length > 0,
@@ -211,18 +206,7 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
                 cancellationToken);
             await WriteSseEventAsync(
                 "channel_test.completed",
-                BuildTestCompletedEvent(
-                    started,
-                    statusCode,
-                    compatibleRequest,
-                    upstreamResponse,
-                    null,
-                    errorResponse,
-                    originalModel,
-                    upstreamModel,
-                    channelId,
-                    channelType,
-                    error),
+                BuildCompletedEvent(),
                 cancellationToken);
         }
         catch (ProxyException exception)
@@ -244,18 +228,7 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
                 cancellationToken);
             await WriteSseEventAsync(
                 "channel_test.completed",
-                BuildTestCompletedEvent(
-                    started,
-                    statusCode,
-                    compatibleRequest,
-                    upstreamResponse,
-                    null,
-                    errorResponse,
-                    originalModel,
-                    upstreamModel,
-                    channelId,
-                    channelType,
-                    error),
+                BuildCompletedEvent(),
                 cancellationToken);
         }
         catch (OperationCanceledException)
@@ -305,6 +278,20 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
                 streamWriteMetrics: metrics);
         }
 
+        // 只从已更新的诊断事实生成事件，捕获终止原因仍由各分支负责。
+        Dictionary<string, object?> BuildCompletedEvent() => BuildTestCompletedEvent(
+            started,
+            statusCode,
+            compatibleRequest,
+            upstreamResponse,
+            null,
+            errorResponse,
+            originalModel,
+            upstreamModel,
+            channelId,
+            channelType,
+            error);
+
         async Task WriteSseEventAsync(string eventName, object data, CancellationToken token)
         {
             await writer.WriteLinesAsync(
@@ -315,6 +302,9 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
         }
     }
 
+    /// <summary>
+    /// 准备渠道诊断的上游请求，应用会话头、模型映射与兼容规则，并强制使用流式传输。
+    /// </summary>
     private TestChannelPreparedRequest PrepareTestChannel(
         Dictionary<string, object?> channel,
         Dictionary<string, object?> payload,
@@ -346,9 +336,9 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
             upstreamModel,
             channelCompat));
         upstreamRequest["stream"] = true;
-        var compatibleRequest = ApplyCompat(
+        var compatibleRequest = ChannelCompatRequestRewriter.Apply(
             upstreamRequest,
-            channelCompat);
+            channelCompat).Payload;
         ChannelCompatRequestRewriter.ApplyForceParams(compatibleRequest, channelCompat);
         compatibleRequest["stream"] = true;
         return new TestChannelPreparedRequest(
@@ -360,6 +350,9 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
             channelType);
     }
 
+    /// <summary>
+    /// 原输出枚举正常结束后追加诊断完成事件，枚举异常和取消不伪造成功终态。
+    /// </summary>
     private static async IAsyncEnumerable<string> AppendTestCompletedEventAsync(
         IAsyncEnumerable<string> lines,
         Func<object> buildData,

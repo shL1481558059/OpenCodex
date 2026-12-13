@@ -94,6 +94,66 @@ test.describe("管理台冒烟", () => {
     expectNoPageIssues(issues);
   });
 
+  test("渠道列表跨布局恢复选择，切换视图与刷新清空选择", async ({ page }) => {
+    const issues = trackPageIssues(page);
+    const channels = [
+      {
+        id: "primary", name: "主渠道", owner_username: "admin", group_name: "生产",
+        type: "chat", baseurl: "https://api.example.com/v1", priority: 10,
+        capacity: 8, active_requests: 2, enabled: true, health_status: "closed",
+        headers: {}, compat: {}, models: [{ model: "gpt-4o", upstream_model: "gpt-4o" }],
+      },
+      {
+        id: "image", name: "图片备用", owner_username: "viewer", group_name: "",
+        type: "images", baseurl: "https://images.example.com/v1", priority: 5,
+        capacity: null, active_requests: 0, enabled: false, health_status: "open",
+        headers: {}, compat: {}, models: [],
+      },
+    ];
+    await page.route("**/admin/channels", async route => {
+      if (route.request().resourceType() === "document") {
+        await route.continue();
+      } else {
+        await route.fulfill({ json: { channels } });
+      }
+    });
+    await login(page);
+    await gotoPage(page, findMenuPage("channels"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    const raw = page.getByRole("tabpanel", { name: "原始列表" });
+    const mobileSelection = raw.getByRole("checkbox", { name: "选择渠道 主渠道" });
+    // Element Plus 隐藏原生 input，由可见 label 提供点击区域。
+    await mobileSelection.locator("xpath=ancestor::label").click();
+    await expect(mobileSelection).toBeChecked();
+    await expect(raw.getByText("已选 1 个", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "批量测试", exact: true })).toBeEnabled();
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const primaryRow = raw.getByRole("row").filter({ hasText: "主渠道" });
+    await expect(primaryRow.getByRole("checkbox")).toBeChecked();
+    await expect(raw.getByRole("columnheader", { name: "所属用户" })).toBeVisible();
+    await page.setViewportSize({ width: 1100, height: 1000 });
+    await expect(raw.getByRole("columnheader", { name: "所属用户" })).toHaveCount(0);
+    await expect(primaryRow.getByRole("checkbox")).toBeChecked();
+
+    await page.getByRole("tab", { name: "归并视图", exact: true }).click();
+    await expect(page.getByRole("button", { name: "批量编辑", exact: true })).toBeDisabled();
+    await page.getByRole("tab", { name: "原始列表", exact: true }).click();
+    await expect(primaryRow.getByRole("checkbox")).not.toBeChecked();
+    await primaryRow.locator("label").click();
+    await expect(page.getByRole("button", { name: "批量编辑", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect(primaryRow.getByRole("checkbox")).not.toBeChecked();
+    await expect(page.getByRole("button", { name: "批量编辑", exact: true })).toBeDisabled();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const imageSelection = raw.getByRole("checkbox", { name: "选择渠道 图片备用" });
+    await imageSelection.locator("xpath=ancestor::label").click();
+    await expect(page.getByRole("button", { name: "批量编辑", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "批量测试", exact: true })).toBeDisabled();
+    expectNoPageIssues(issues);
+  });
+
   test("用户管理可以打开并关闭新增用户弹窗", async ({ page }) => {
     const issues = trackPageIssues(page);
 

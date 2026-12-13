@@ -1,3 +1,4 @@
+using System.Text.Json;
 using OpenCodex.Core.Errors;
 using OpenCodex.ProtocolConversion;
 using OpenCodex.ProtocolConversion.Streaming;
@@ -730,6 +731,77 @@ public sealed class ProxyEndpointServiceTests : IDisposable
                 Assert.False(Assert.IsType<bool>(details["failover_eligible"]));
                 Assert.Equal("success", Assert.IsType<string>(details["outcome"]));
             });
+    }
+
+    /// <summary>
+    /// 后一候选准备失败不清空请求级最后已准备信息，单次日志仅记录该 attempt 已生成的字段。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProxyAsync_LaterPreparationFailurePreservesLastPreparedRequest(bool stream)
+    {
+        var capacity = new ChannelCapacityService();
+        var primary = CreateChannel("primary", 0, capacity: 1);
+        var secondary = CreateChannel("secondary", 1, capacity: 1, type: "unsupported");
+        var logs = new StubProxyLogService();
+        Dictionary<string, object?>? preparedRequest = null;
+        var calls = 0;
+        var failure = new UpstreamException("primary unavailable", ProxyHttpStatus.BadGateway);
+        var nonStreams = new StubProxyNonStreamService(context =>
+        {
+            calls++;
+            preparedRequest = context.UpstreamRequest;
+            throw failure;
+        });
+        var streams = new StubProxyStreamService(context =>
+        {
+            calls++;
+            preparedRequest = context.UpstreamRequest;
+            throw failure;
+        });
+        var service = CreateService(capacity, new StubProxyRouteService(
+        [
+            CreateRoute(primary, "shared-model", "upstream-primary"),
+            CreateRoute(secondary, "shared-model", "upstream-secondary")
+        ]), nonStreams: nonStreams, streams: streams, logs: logs);
+        var payload = CreateChatPayload("shared-model");
+        payload["stream"] = stream;
+        var original = JsonSerializer.Serialize(payload);
+
+        var result = await service.ProxyAsync(CreateChatContext(payload));
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal("unsupported", result.UpstreamProtocol);
+        Assert.Equal(1, calls);
+        Assert.Equal(original, JsonSerializer.Serialize(payload));
+        var main = Assert.Single(logs.CompletedMainLogs);
+        Assert.Same(preparedRequest, main.UpstreamRequest);
+        Assert.Equal("upstream-primary", main.UpstreamRequest!["model"]);
+        Assert.Equal("secondary", main.ChannelId);
+        Assert.Equal("unsupported", main.ChannelType);
+        Assert.Equal("upstream-secondary", main.UpstreamModel);
+        Assert.Equal(400, main.StatusCode);
+        var attempts = logs.WrittenLogs.Where(log => log.RequestType == ProxyRequestTypes.Attempt).ToList();
+        Assert.Collection(attempts,
+            first =>
+            {
+                Assert.Same(preparedRequest, first.UpstreamRequest);
+                Assert.Equal(logs.QueuedLogId, first.ParentRequestLogId);
+                Assert.Equal(502, first.StatusCode);
+                Assert.True(Assert.IsType<bool>(Assert.IsType<Dictionary<string, object?>>(first.ResponsePayload)["failover_eligible"]));
+            },
+            second =>
+            {
+                Assert.Null(second.UpstreamRequest);
+                Assert.Equal("unsupported", second.ChannelType);
+                Assert.Equal("upstream-secondary", second.UpstreamModel);
+                Assert.Equal(logs.QueuedLogId, second.ParentRequestLogId);
+                Assert.Equal(400, second.StatusCode);
+                Assert.False(Assert.IsType<bool>(Assert.IsType<Dictionary<string, object?>>(second.ResponsePayload)["failover_eligible"]));
+            });
+        Assert.Equal(0, capacity.GetActiveRequests("admin", "primary"));
+        Assert.Equal(0, capacity.GetActiveRequests("admin", "secondary"));
     }
 
     [Fact]
@@ -1857,6 +1929,7 @@ public sealed class ProxyEndpointServiceTests : IDisposable
         public Guid QueuedLogId { get; } = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
         public List<ProxyLogContext> WrittenLogs { get; } = [];
+        public List<ProxyLogContext> CompletedMainLogs { get; } = [];
 
         public List<ProxyRequestLogProcessingContext> ProcessingContexts { get; } = [];
 
@@ -1878,6 +1951,7 @@ public sealed class ProxyEndpointServiceTests : IDisposable
         {
             Own(context.UpstreamRequestBody);
             if (context.RequestType == ProxyRequestTypes.Attempt) WrittenLogs.Add(context);
+            if (context.RequestType == ProxyRequestTypes.Main) CompletedMainLogs.Add(context);
             return Task.CompletedTask;
         }
 

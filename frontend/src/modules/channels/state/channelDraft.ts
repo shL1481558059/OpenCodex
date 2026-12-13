@@ -71,7 +71,7 @@ export function defaultChannel(priority = 0): ChannelDraft {
 }
 
 /** 把服务端渠道对象转换为可编辑草稿（保留默认值兜底）。 */
-export function toChannelDraft(channel: Partial<Channel> & JsonObject): ChannelDraft {
+export function toChannelDraft(channel: Partial<Channel> | ChannelDraft): ChannelDraft {
   const fallback = defaultChannel(normalizePriorityValue(channel.priority));
   return {
     owner_username: String(channel.owner_username || fallback.owner_username),

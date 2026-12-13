@@ -260,7 +260,9 @@ export function bulkTestStatusTagType(
 }
 
 /** 是否展示测试详情折叠区。 */
-export function hasChannelTestDetails(result: ChannelTestResult | null | undefined): boolean {
+export function hasChannelTestDetails(
+  result: ChannelTestResult | null | undefined
+): result is ChannelTestResult {
   return Boolean(result?.details || result?.raw_events?.length);
 }
 

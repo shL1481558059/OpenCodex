@@ -9,117 +9,67 @@ internal static class CanonicalModelMapper
     {
         "model", "messages", "input", "instructions", "system", "tools", "tool_choice", "params"
     };
-    public static CanonicalRequest FromRequestGraph(Dictionary<string, object?> graph, ProtocolKind sourceProtocol)
+    private static readonly string[] RequestMessageFields =
+    [
+        "role", "content", "tool_calls", "tool_call_id", "name", "native_type",
+        "reasoning_content", "anthropic_thinking_encrypted", "is_error"
+    ];
+    /// <summary>
+    /// 从已归一化的局部字段生成类型请求，生产路径无需构造整份请求中间图。
+    /// </summary>
+    internal static CanonicalRequest FromRequestFields(
+        object? model, object? messages, object? tools, object? toolChoice, object? parameters,
+        ProtocolKind? sourceProtocol, bool preserveWireValues = false,
+        Dictionary<string, JsonElement>? extensions = null)
     {
-        var model = ProtocolJson.To<string>(graph.GetValueOrDefault("model")) ?? string.Empty;
-        var messages = ReadMessages(graph.GetValueOrDefault("messages"));
-        var tools = ReadTools(graph.GetValueOrDefault("tools"));
-        var parameters = ReadParameters(graph.GetValueOrDefault("params"))
-            ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        var extensions = ReadExtensions(
-            graph,
-            "model",
-            "messages",
-            "tools",
-            "tool_choice",
-            "params");
-
         return new CanonicalRequest
         {
             SourceProtocol = sourceProtocol,
-            Model = model,
-            Messages = messages,
-            Tools = tools,
-            ToolChoice = ProtocolJson.ToElement(graph.GetValueOrDefault("tool_choice")),
-            Parameters = parameters,
+            Model = ReadRequestString(model, preserveWireValues) ?? string.Empty,
+            WireModel = preserveWireValues ? new(model) : null,
+            Messages = ReadCanonicalRequestMessageFields(messages, preserveWireValues),
+            Tools = ReadTools(tools, preserveWireValues),
+            ToolChoice = preserveWireValues ? null : ProtocolJson.ToElement(toolChoice),
+            WireToolChoice = preserveWireValues ? new(toolChoice) : null,
+            Parameters = (preserveWireValues ? null : ReadParameters(parameters))
+                ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal),
+            WireParameters = preserveWireValues ? parameters as Dictionary<string, object?> : null,
             ExtensionData = extensions
         };
     }
 
-    public static Dictionary<string, object?> ToRequestGraph(CanonicalRequest value)
+    private static IList<CanonicalMessage> ReadCanonicalRequestMessageFields(object? messages, bool preserveWireValues)
     {
-        var parameters = WriteParameters(value.Parameters);
-        if (value.ExtensionData is not null)
-        {
-            foreach (var (key, item) in value.ExtensionData)
-            {
-                if (!RequestStructureFields.Contains(key) && !parameters.ContainsKey(key))
-                    parameters[key] = ProtocolJson.ToObject(item);
-            }
-        }
-        return new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["model"] = value.Model,
-            ["messages"] = value.Messages.Select(WriteMessage).Cast<object?>().ToList(),
-            ["tools"] = WriteTools(value.Tools),
-            ["tool_choice"] = ProtocolJson.ToObject(value.ToolChoice),
-            ["params"] = parameters
-        };
-    }
-
-    public static CanonicalResponse FromResponseGraph(
-        Dictionary<string, object?> graph,
-        ProtocolKind sourceProtocol,
-        IReadOnlyDictionary<string, object?> original,
-        JsonElement? rawSnapshot = null)
-    {
-        var extensions = ReadExtensions(graph,
-            "id", "model", "created", "text", "reasoning", "refusal", "annotations",
-            "tool_calls", "tool_results", "finish_reason", "usage", "anthropic_thinking_encrypted",
-            "raw", "error", "status");
-        var raw = rawSnapshot ?? ProtocolJson.ToElement(original);
-        if (raw.ValueKind == JsonValueKind.Object)
-        {
-            extensions ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            foreach (var property in raw.EnumerateObject())
-            {
-                if (!graph.ContainsKey(property.Name))
-                {
-                    extensions.TryAdd(property.Name, property.Value);
-                }
-            }
-        }
-
-        return new CanonicalResponse
-        {
-            SourceProtocol = sourceProtocol,
-            Id = ProtocolJson.To<string>(graph.GetValueOrDefault("id")) ?? string.Empty,
-            Model = ProtocolJson.To<string>(graph.GetValueOrDefault("model")),
-            Created = raw.TryGetProperty(sourceProtocol == ProtocolKind.Responses ? "created_at" : "created", out var created)
-                ? ProtocolJson.To<long?>(created) : null,
-            Text = ProtocolJson.To<string>(graph.GetValueOrDefault("text")) ?? string.Empty,
-            Reasoning = ProtocolJson.To<string>(graph.GetValueOrDefault("reasoning")) ?? string.Empty,
-            Refusal = ProtocolJson.To<string>(graph.GetValueOrDefault("refusal")) ?? string.Empty,
-            Annotations = ReadAnnotations(graph.GetValueOrDefault("annotations")),
-            ToolCalls = ReadToolCalls(graph.GetValueOrDefault("tool_calls")),
-            ToolResults = ReadToolResults(graph.GetValueOrDefault("tool_results")),
-            Status = raw.TryGetProperty("status", out var status)
-                ? ProtocolJson.To<string>(status) : ProtocolJson.To<string>(graph.GetValueOrDefault("status")),
-            FinishReason = ProtocolJson.To<string>(graph.GetValueOrDefault("finish_reason")) ?? "stop",
-            Usage = ReadUsage(graph.GetValueOrDefault("usage")),
-            AnthropicThinkingEncrypted = ProtocolJson.To<string>(graph.GetValueOrDefault("anthropic_thinking_encrypted")),
-            Raw = raw,
-            Error = ProtocolJson.ToElement(graph.GetValueOrDefault("error")),
-            ExtensionData = extensions
-        };
+        if (messages is not IList<CanonicalMessage> typed) return ReadRequestMessages(messages, preserveWireValues);
+        if (preserveWireValues) return typed;
+        // 公开严格边界保留 wire/扩展覆盖与缺失字段，先校验整批调用再读取严格角色。
+        return ReadRequestMessages(typed.Select(ProtocolConverter.ProjectCanonicalRequestMessage).Cast<object?>().ToList(),
+            preserveWireValues: false);
     }
 
     public static Dictionary<string, object?> ToSameProtocolResponseGraph(CanonicalResponse value, ProtocolKind source)
     {
         var raw = value.Raw!.Value;
         var result = (Dictionary<string, object?>)ProtocolJson.ToObject(raw)!;
-        var baseline = ToResponseGraph(FromResponseGraph(
-            ProtocolConverter.ToCanonicalResponse(result, source.ToWireValue(), null, null), source, result, raw));
-        var current = ToResponseGraph(value);
-        var changed = current.Keys.Where(key => !JsonElement.DeepEquals(
-            ProtocolJson.ToElement(current[key]), ProtocolJson.ToElement(baseline[key])))
+        var baselineResponse = source switch
+        {
+            ProtocolKind.Chat => ProtocolConverter.ReadCanonicalChatResponse(result, null, null, raw),
+            ProtocolKind.Messages => ProtocolConverter.ReadCanonicalMessagesResponse(result, null, null, raw),
+            ProtocolKind.Responses => ProtocolConverter.ReadCanonicalResponsesResponse(result, null, raw),
+            _ => throw new ArgumentOutOfRangeException("protocol")
+        };
+        var baseline = ReadResponseProjectionFields(baselineResponse);
+        var current = ReadResponseProjectionFields(value);
+        var changed = current.Where((field, index) => !JsonElement.DeepEquals(
+            ProtocolJson.ToElement(field.Value), ProtocolJson.ToElement(baseline[index].Value)))
+            .Select(field => field.Field)
             .ToHashSet(StringComparer.Ordinal);
 
         // Raw is the immutable wire baseline. Only changed typed fields replace its known projections.
         if (changed.Count > 0)
         {
             if (source == ProtocolKind.Responses) ValidateResponseStatusMutation(value, changed);
-            var generated = ProtocolConverter.FromCanonicalResponse(current, source.ToWireValue());
+            var generated = ProtocolConverter.FromCanonicalResponse(value, source.ToWireValue());
             foreach (var key in new[] { "id", "model", "status", "error" })
             {
                 if (changed.Contains(key)) ProjectField(result, generated, key);
@@ -143,7 +93,8 @@ internal static class CanonicalModelMapper
                     ProjectField(result, generated, "incomplete_details");
                 }
             }
-            if (changed.Contains("usage")) ProjectSameProtocolUsage(result, value.Usage, source, (Dictionary<string, object?>)baseline["usage"]!);
+            if (changed.Contains("usage")) ProjectSameProtocolUsage(result, value.Usage, source,
+                (Dictionary<string, object?>)baseline.Single(field => field.Field == "usage").Value!);
             if (changed.Contains("status") && value.Status == "failed" && source != ProtocolKind.Responses)
             {
                 result.Remove("choices"); result.Remove("content"); result.Remove("stop_reason");
@@ -287,29 +238,29 @@ internal static class CanonicalModelMapper
         output["usage"] = wire;
     }
 
-    public static Dictionary<string, object?> ToResponseGraph(CanonicalResponse value)
-    {
-        var graph = new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["id"] = value.Id,
-            ["model"] = value.Model,
-            ["created"] = value.Created,
-            ["text"] = value.Text,
-            ["reasoning"] = value.Reasoning,
-            ["refusal"] = value.Refusal,
-            ["annotations"] = value.Annotations.Select(value => ProtocolJson.ToObject(value)).ToList(),
-            ["tool_calls"] = value.ToolCalls.Select(WriteToolCall).Cast<object?>().ToList(),
-            ["tool_results"] = value.ToolResults.Select(WriteToolResult).Cast<object?>().ToList(),
-            ["status"] = value.Status,
-            ["finish_reason"] = value.FinishReason,
-            ["usage"] = WriteUsage(value.Usage),
-            ["anthropic_thinking_encrypted"] = value.AnthropicThinkingEncrypted,
-            ["error"] = ProtocolJson.ToObject(value.Error)
-        };
-        return graph;
-    }
+    /// <summary>
+    /// 旧图与 Raw 变化检测共享字段投影，保持原始身份和数值/容器读取顺序；比较不构造整份图。
+    /// </summary>
+    internal static (string Field, object? Value)[] ReadResponseProjectionFields(CanonicalResponse value) =>
+    [
+        ("id", value.WireIdentity?.Id ?? value.Id),
+        ("model", value.WireIdentity is { } identity ? identity.Model : value.Model),
+        ("created", value.WireIdentity?.Created ?? value.Created),
+        ("text", value.Text),
+        ("reasoning", value.Reasoning),
+        ("refusal", value.Refusal),
+        ("annotations", value.WireAnnotations?.ToList()
+            ?? value.Annotations.Select(item => ProtocolJson.ToObject(item)).ToList()),
+        ("tool_calls", value.ToolCalls.Select(WriteToolCall).Cast<object?>().ToList()),
+        ("tool_results", value.ToolResults.Select(WriteToolResult).Cast<object?>().ToList()),
+        ("status", value.Status),
+        ("finish_reason", value.FinishReason),
+        ("usage", WriteUsage(value.Usage)),
+        ("anthropic_thinking_encrypted", value.AnthropicThinkingEncrypted),
+        ("error", value.WireError is { } error ? error.Value : ProtocolJson.ToObject(value.Error))
+    ];
 
-    private static List<CanonicalMessage> ReadMessages(object? value)
+    internal static List<CanonicalMessage> ReadRequestMessages(object? value, bool preserveWireValues)
     {
         if (value is not IEnumerable<object?> items)
         {
@@ -326,16 +277,31 @@ internal static class CanonicalModelMapper
 
             result.Add(new CanonicalMessage
             {
-                Role = ProtocolJson.To<string>(message.GetValueOrDefault("role")) ?? "user",
-                Content = ReadContent(message.GetValueOrDefault("content")),
-                ToolCalls = ReadRequestToolCalls(message.GetValueOrDefault("tool_calls")),
-                ToolCallId = ProtocolJson.To<string>(message.GetValueOrDefault("tool_call_id")),
-                Name = ProtocolJson.To<string>(message.GetValueOrDefault("name")),
-                NativeType = ProtocolJson.To<string>(message.GetValueOrDefault("native_type")),
-                ReasoningContent = ProtocolJson.To<string>(message.GetValueOrDefault("reasoning_content")),
-                AnthropicThinkingEncrypted = ProtocolJson.To<string>(message.GetValueOrDefault("anthropic_thinking_encrypted")),
-                IsError = ProtocolJson.To<bool?>(message.GetValueOrDefault("is_error")),
-                ExtensionData = ReadExtensions(message,
+                Role = ReadRequestString(message.GetValueOrDefault("role"), preserveWireValues) ?? "user",
+                WireRole = preserveWireValues ? new(message.GetValueOrDefault("role")) : null,
+                WireContent = new(message.GetValueOrDefault("content")),
+                WireFields = message.Keys.ToHashSet(StringComparer.Ordinal),
+                Content = preserveWireValues
+                    ? ProtocolConverter.ReadWireCanonicalContent(message.GetValueOrDefault("content"))
+                    : ReadContent(message.GetValueOrDefault("content")),
+                ToolCalls = ReadRequestToolCalls(message.GetValueOrDefault("tool_calls"), preserveWireValues),
+                ToolCallId = ReadRequestString(message.GetValueOrDefault("tool_call_id"), preserveWireValues),
+                WireToolCallId = preserveWireValues ? new(message.GetValueOrDefault("tool_call_id")) : null,
+                WireIsError = preserveWireValues ? new(message.GetValueOrDefault("is_error")) : null,
+                Name = ReadRequestString(message.GetValueOrDefault("name"), preserveWireValues),
+                WireName = preserveWireValues ? new(message.GetValueOrDefault("name")) : null,
+                NativeType = ReadRequestString(message.GetValueOrDefault("native_type"), preserveWireValues),
+                ReasoningContent = ReadRequestString(message.GetValueOrDefault("reasoning_content"), preserveWireValues),
+                WireReasoningContent = preserveWireValues ? new(message.GetValueOrDefault("reasoning_content")) : null,
+                AnthropicThinkingEncrypted = ReadRequestString(message.GetValueOrDefault("anthropic_thinking_encrypted"), preserveWireValues),
+                WireThinkingEncrypted = preserveWireValues ? new(message.GetValueOrDefault("anthropic_thinking_encrypted")) : null,
+                IsError = preserveWireValues
+                    ? message.GetValueOrDefault("is_error") as bool?
+                    : ProtocolJson.To<bool?>(message.GetValueOrDefault("is_error")),
+                WireExtensionData = preserveWireValues ? ReadWireExtensions(message,
+                    "role", "content", "tool_calls", "tool_call_id", "name", "native_type",
+                    "reasoning_content", "anthropic_thinking_encrypted", "is_error") : null,
+                ExtensionData = preserveWireValues ? null : ReadExtensions(message,
                     "role", "content", "tool_calls", "tool_call_id", "name", "native_type",
                     "reasoning_content", "anthropic_thinking_encrypted", "is_error")
             });
@@ -343,7 +309,7 @@ internal static class CanonicalModelMapper
         return result;
     }
 
-    private static Dictionary<string, object?> WriteMessage(CanonicalMessage message)
+    internal static Dictionary<string, object?> WriteMessage(CanonicalMessage message)
     {
         var graph = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
@@ -358,7 +324,77 @@ internal static class CanonicalModelMapper
             ["is_error"] = message.IsError
         };
         WriteExtensions(graph, message.ExtensionData);
+        if (message.WireExtensionData is { } wireExtensions)
+            foreach (var (key, value) in wireExtensions) graph.TryAdd(key, value);
         return graph;
+    }
+
+    /// <summary>
+    /// 公开消息先批量准备字段并验证调用；类型内容回读由门面在协议检查后显式执行。
+    /// </summary>
+    internal static IReadOnlyList<CanonicalFacadeMessageFields> PrepareFacadeRequestMessageFields(IList<CanonicalMessage> messages)
+    {
+        var fields = new List<CanonicalFacadeMessageFields>();
+        foreach (var message in messages)
+        {
+            var content = WriteContent(message.Content);
+            var calls = message.ToolCalls?.Select(WriteRequestToolCall).Cast<object?>().ToList();
+            var metadata = new Dictionary<string, object?>(StringComparer.Ordinal);
+            WriteExtensions(metadata, message.ExtensionData, RequestMessageFields);
+            if (message.WireExtensionData is { } wireExtensions)
+                foreach (var (key, value) in wireExtensions)
+                    if (!RequestMessageFields.Contains(key, StringComparer.Ordinal)) metadata.TryAdd(key, value);
+            fields.Add(new(message, content, calls, metadata));
+        }
+        return fields;
+    }
+
+    internal static IList<CanonicalMessage> ReadFacadeRequestMessages(
+        IReadOnlyList<CanonicalFacadeMessageFields> fields, bool preserveWireValues)
+    {
+        var result = new List<CanonicalMessage>(fields.Count);
+        foreach (var item in fields)
+        {
+            var message = item.Source;
+            var keys = new HashSet<string>(RequestMessageFields, StringComparer.Ordinal);
+            keys.UnionWith(item.Metadata.Keys);
+            result.Add(new()
+            {
+                Role = message.Role ?? "user",
+                Content = preserveWireValues ? ProtocolConverter.ReadWireCanonicalContent(item.Content) : ReadContent(item.Content),
+                ToolCalls = ReadRequestToolCalls(item.Calls, preserveWireValues),
+                ToolCallId = message.ToolCallId, Name = message.Name, NativeType = message.NativeType,
+                ReasoningContent = message.ReasoningContent, AnthropicThinkingEncrypted = message.AnthropicThinkingEncrypted,
+                IsError = message.IsError,
+                WireRole = preserveWireValues ? new(message.Role) : null, WireContent = new(item.Content), WireFields = keys,
+                WireToolCallId = preserveWireValues ? new(message.ToolCallId) : null,
+                WireName = preserveWireValues ? new(message.Name) : null,
+                WireReasoningContent = preserveWireValues ? new(message.ReasoningContent) : null,
+                WireThinkingEncrypted = preserveWireValues ? new(message.AnthropicThinkingEncrypted) : null,
+                WireIsError = preserveWireValues ? new(message.IsError) : null,
+                WireExtensionData = preserveWireValues && item.Metadata.Count > 0 ? item.Metadata : null,
+                ExtensionData = preserveWireValues ? null : ReadExtensions(item.Metadata)
+            });
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// 同 Chat 只向最终消息补齐旧兼容字段，不覆盖已转换的角色/内容或构造中间消息图。
+    /// </summary>
+    internal static void ApplyFacadeChatMessageFields(Dictionary<string, object?> message, CanonicalFacadeMessageFields item)
+    {
+        var source = item.Source;
+        message.TryAdd("role", source.Role);
+        message.TryAdd("content", item.Content);
+        message.TryAdd("tool_calls", item.Calls);
+        message.TryAdd("tool_call_id", source.ToolCallId);
+        message.TryAdd("name", source.Name);
+        message.TryAdd("native_type", source.NativeType);
+        message.TryAdd("reasoning_content", source.ReasoningContent);
+        message.TryAdd("anthropic_thinking_encrypted", source.AnthropicThinkingEncrypted);
+        message.TryAdd("is_error", source.IsError);
+        foreach (var (key, value) in item.Metadata) message.TryAdd(key, value);
     }
 
     private static IList<CanonicalContentPart> ReadContent(object? value)
@@ -404,37 +440,42 @@ internal static class CanonicalModelMapper
         return result;
     }
 
-    private static List<object?> WriteContent(IList<CanonicalContentPart> parts)
+    internal static List<object?> WriteContent(IList<CanonicalContentPart> parts) =>
+        parts.Select(WriteContentPart).Cast<object?>().ToList();
+
+    internal static Dictionary<string, object?> WriteContentPart(CanonicalContentPart part)
     {
-        return parts.Select(part =>
+        if (part.WirePart is { Value: Dictionary<string, object?> raw })
+            return new Dictionary<string, object?>(raw, StringComparer.Ordinal);
+        var graph = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            var graph = new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                ["type"] = part.Type
-            };
-            if (part.Text is not null) graph["text"] = part.Text;
-            if (part.FileId is not null) graph["file_id"] = part.FileId;
-            if (part.FileData is not null) graph["file_data"] = part.FileData;
-            if (part.FileName is not null) graph["filename"] = part.FileName;
-            if (part.FileUrl is not null) graph["file_url"] = part.FileUrl;
-            if (part.Type == "image_url")
-            {
-                var image = new Dictionary<string, object?> { ["url"] = part.ImageUrl };
-                if (part.Detail is not null) image["detail"] = part.Detail;
-                graph["image_url"] = image;
-            }
-            else
-            {
-                if (part.ImageUrl is not null) graph["image_url"] = part.ImageUrl;
-                if (part.Detail is not null) graph["detail"] = part.Detail;
-            }
-            WriteExtensions(graph, part.ExtensionData, "text", "image_url", "detail", "file_id", "file_data", "filename", "file_url");
-            return (object?)graph;
-        }).ToList();
+            ["type"] = part.Type
+        };
+        if (part.Text is not null) graph["text"] = part.Text;
+        if (part.FileId is not null) graph["file_id"] = part.FileId;
+        if (part.FileData is not null) graph["file_data"] = part.FileData;
+        if (part.FileName is not null) graph["filename"] = part.FileName;
+        if (part.FileUrl is not null) graph["file_url"] = part.FileUrl;
+        if (part.Type == "image_url")
+        {
+            var image = new Dictionary<string, object?> { ["url"] = part.ImageUrl };
+            if (part.Detail is not null) image["detail"] = part.Detail;
+            graph["image_url"] = image;
+        }
+        else
+        {
+            if (part.ImageUrl is not null) graph["image_url"] = part.ImageUrl;
+            if (part.Detail is not null) graph["detail"] = part.Detail;
+        }
+        WriteExtensions(graph, part.ExtensionData, "text", "image_url", "detail", "file_id", "file_data", "filename", "file_url");
+        return graph;
     }
 
-    private static IList<CanonicalToolDefinition> ReadTools(object? value)
+    internal static IList<CanonicalToolDefinition> ReadTools(object? value, bool preserveWireValues)
     {
+        if (value is IList<CanonicalToolDefinition> typed)
+            return preserveWireValues ? typed : typed.Select(tool =>
+                PrepareFacadeToolDefinition(tool, preserveWireValues: false)).ToList();
         if (value is not IEnumerable<object?> items)
         {
             return [];
@@ -447,202 +488,265 @@ internal static class CanonicalModelMapper
             {
                 continue;
             }
-            var declaration = tool.GetValueOrDefault("raw") as Dictionary<string, object?>;
-            var namespaceName = ProtocolJson.To<string>(tool.GetValueOrDefault("namespace"));
-            var declaredName = ProtocolJson.To<string>(declaration is null ? tool.GetValueOrDefault("name") : declaration.GetValueOrDefault("name")) ?? string.Empty;
-            var prefix = namespaceName + "__";
-            if (declaration is null && !string.IsNullOrEmpty(namespaceName) && declaredName.StartsWith(prefix, StringComparison.Ordinal))
-                declaredName = declaredName[prefix.Length..];
-            result.Add(new CanonicalToolDefinition
-            {
-                Name = declaredName,
-                Type = ProtocolJson.To<string>(declaration is null ? tool.GetValueOrDefault("type") : declaration.GetValueOrDefault("type")) ?? "function",
-                Namespace = namespaceName,
-                NativeType = ProtocolJson.To<string>(tool.GetValueOrDefault("native_type")),
-                InputSchema = ProtocolJson.ToElement(tool.GetValueOrDefault("parameters")),
-                ExtensionData = ReadExtensions(tool, "name", "type", "namespace", "native_type", "parameters")
-            });
+            var metadata = tool.Where(pair => pair.Key is not ("name" or "type" or "parameters"))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+            result.Add(CreateRequestToolDefinition(tool.GetValueOrDefault("name"), tool.GetValueOrDefault("type"),
+                tool.GetValueOrDefault("parameters"), metadata, preserveWireValues));
         }
         return result;
     }
 
-    private static List<object?> WriteTools(IList<CanonicalToolDefinition> tools)
+    /// <summary>
+    /// 从工具字段直接构造 Canonical，统一声明叶名、namespace、schema 与元数据的读取边界。
+    /// </summary>
+    internal static CanonicalToolDefinition CreateRequestToolDefinition(
+        object? name, object? type, object? parameters, Dictionary<string, object?> metadata, bool preserveWireValues)
+    {
+        var declaration = metadata.GetValueOrDefault("raw") as Dictionary<string, object?>;
+        var namespaceName = ReadRequestString(metadata.GetValueOrDefault("namespace"), preserveWireValues);
+        var declaredName = ReadRequestString(declaration is null ? name : declaration.GetValueOrDefault("name"), preserveWireValues)
+            ?? string.Empty;
+        var prefix = namespaceName + "__";
+        if (declaration is null && !string.IsNullOrEmpty(namespaceName) && declaredName.StartsWith(prefix, StringComparison.Ordinal))
+            declaredName = declaredName[prefix.Length..];
+        return new()
+        {
+            Name = declaredName,
+            WireName = preserveWireValues ? new(name) : null,
+            WireType = preserveWireValues ? new(type) : null,
+            WireInputSchema = preserveWireValues ? new(parameters) : null,
+            WireExtensionData = preserveWireValues ? metadata : null,
+            Type = ReadRequestString(declaration is null ? type : declaration.GetValueOrDefault("type"), preserveWireValues) ?? "function",
+            Namespace = namespaceName,
+            NativeType = ReadRequestString(metadata.GetValueOrDefault("native_type"), preserveWireValues),
+            InputSchema = preserveWireValues ? null : ProtocolJson.ToElement(parameters),
+            ExtensionData = preserveWireValues ? null : ReadExtensions(metadata, "namespace", "native_type")
+        };
+    }
+
+    internal static List<object?> WriteTools(IList<CanonicalToolDefinition> tools)
     {
         return tools.Select(tool =>
         {
+            var fields = ReadToolOutputFields(tool);
             var graph = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                ["name"] = string.IsNullOrEmpty(tool.Namespace) ? tool.Name : $"{tool.Namespace}__{tool.Name}",
-                ["type"] = tool.Type,
-                ["namespace"] = tool.Namespace,
-                ["native_type"] = tool.NativeType ?? tool.Type,
-                ["parameters"] = ProtocolJson.ToObject(tool.InputSchema)
+                ["name"] = fields.Name,
+                ["type"] = fields.Type,
+                ["namespace"] = fields.Namespace,
+                ["native_type"] = fields.NativeType,
+                ["parameters"] = fields.Parameters
             };
-            WriteExtensions(graph, tool.ExtensionData);
-            if (graph.GetValueOrDefault("raw") is Dictionary<string, object?> || tool.Type != "function")
-            {
-                var declaration = graph.GetValueOrDefault("raw") as Dictionary<string, object?>
-                    ?? new Dictionary<string, object?>(StringComparer.Ordinal);
-                declaration["type"] = tool.Type;
-                declaration["name"] = tool.Name;
-                if (tool.Type == "function") declaration["parameters"] = ProtocolJson.ToObject(tool.InputSchema);
-                foreach (var key in new[] { "description", "format", "strict", "defer_loading", "allowed_callers", "output_schema" })
-                    if (graph.TryGetValue(key, out var value)) declaration[key] = value;
-                graph["raw"] = declaration;
-            }
+            foreach (var (key, value) in fields.Metadata) graph[key] = value;
             return (object?)graph;
         }).ToList();
     }
 
-    // Request graphs use Chat-shaped nested function objects; response graphs are flat.
-    private static List<CanonicalToolCall> ReadRequestToolCalls(object? value)
+    /// <summary>
+    /// 唯一工具输出字段读取：公开字段恢复 Raw 权威性，wire 元数据保留结构覆盖和原始引用。
+    /// </summary>
+    internal static CanonicalToolOutputFields ReadToolOutputFields(CanonicalToolDefinition tool)
     {
-        if (value is null) return [];
+        object? name = tool.WireName is { } wireName ? wireName.Value
+            : string.IsNullOrEmpty(tool.Namespace) ? tool.Name : $"{tool.Namespace}__{tool.Name}";
+        object? type = tool.WireType is { } wireType ? wireType.Value : tool.Type;
+        object? namespaceValue = tool.Namespace;
+        object? nativeType = tool.NativeType ?? tool.Type;
+        object? parameters = tool.WireInputSchema is { } schema ? schema.Value : ProtocolJson.ToObject(tool.InputSchema);
+        var metadata = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (tool.WireExtensionData is { } wireExtensions)
+        {
+            foreach (var (key, value) in wireExtensions)
+            {
+                switch (key)
+                {
+                    case "name": name = value; break;
+                    case "type": type = value; break;
+                    case "namespace": namespaceValue = value; break;
+                    case "native_type": nativeType = value; break;
+                    case "parameters": parameters = value; break;
+                    default: metadata[key] = value; break;
+                }
+            }
+            return new(name, type, namespaceValue, nativeType, parameters, metadata);
+        }
+        if (tool.ExtensionData is { } extensions)
+            foreach (var (key, value) in extensions)
+                if (key is not ("name" or "type" or "namespace" or "native_type" or "parameters"))
+                    metadata[key] = ProtocolJson.ToObject(value);
+        if (metadata.GetValueOrDefault("raw") is Dictionary<string, object?> || tool.Type != "function")
+        {
+            var declaration = metadata.GetValueOrDefault("raw") as Dictionary<string, object?>
+                ?? new Dictionary<string, object?>(StringComparer.Ordinal);
+            declaration["type"] = tool.Type;
+            declaration["name"] = tool.Name;
+            if (tool.Type == "function") declaration["parameters"] = ProtocolJson.ToObject(tool.InputSchema);
+            foreach (var key in new[] { "description", "format", "strict", "defer_loading", "allowed_callers", "output_schema" })
+                if (metadata.TryGetValue(key, out var value)) declaration[key] = value;
+            metadata["raw"] = declaration;
+        }
+        return new(name, type, namespaceValue, nativeType, parameters, metadata);
+    }
+
+    /// <summary>
+    /// 工具字段按边界直接准备为 wire 或公开类型，保留权威性与 JSON 数值约定，不生成工具图。
+    /// </summary>
+    internal static CanonicalToolDefinition PrepareFacadeToolDefinition(CanonicalToolDefinition tool, bool preserveWireValues = true)
+    {
+        var fields = ReadToolOutputFields(tool);
+        var metadata = new Dictionary<string, object?>(fields.Metadata, StringComparer.Ordinal)
+        {
+            ["namespace"] = fields.Namespace,
+            ["native_type"] = fields.NativeType
+        };
+        return CreateRequestToolDefinition(fields.Name, fields.Type, fields.Parameters, metadata, preserveWireValues);
+    }
+
+    // Request graphs use Chat-shaped nested function objects; response graphs are flat.
+    /// <summary>
+    /// 读取请求调用身份与原文参数，将合法服务器名提升为强类型并保留其他扩展。
+    /// </summary>
+    internal static List<CanonicalToolCall>? ReadRequestToolCalls(object? value, bool preserveWireValues)
+    {
+        if (value is null) return preserveWireValues ? null : [];
         var result = new List<CanonicalToolCall>();
+        if (preserveWireValues && value is not IEnumerable<object?>) return result;
         foreach (var item in (IEnumerable<object?>)value)
         {
+            if (preserveWireValues && item is not Dictionary<string, object?>) continue;
             var call = (Dictionary<string, object?>)item!;
-            var function = (Dictionary<string, object?>)call["function"]!;
-            var name = ProtocolJson.To<string>(function["name"]);
-            if (string.IsNullOrEmpty(name)) throw new BadRequestException("A canonical request tool call requires a function name.");
-            result.Add(new CanonicalToolCall
+            var function = preserveWireValues
+                ? call.GetValueOrDefault("function") as Dictionary<string, object?> ?? new(StringComparer.Ordinal)
+                : (Dictionary<string, object?>)call["function"]!;
+            var name = ReadRequestString(
+                preserveWireValues ? function.GetValueOrDefault("name") : function["name"], preserveWireValues);
+            if (!preserveWireValues && string.IsNullOrEmpty(name))
+                throw new BadRequestException("A canonical request tool call requires a function name.");
+            var serverName = call.GetValueOrDefault("server_name") as string;
+            var extensions = preserveWireValues ? null
+                : ReadExtensions(call, "id", "type", "function", "name", "arguments", "namespace", "native_type");
+            if (serverName is not null)
             {
-                Id = ProtocolJson.To<string>(call["id"])!,
-                Name = name,
-                Namespace = ProtocolJson.To<string>(call.GetValueOrDefault("namespace")),
-                Arguments = ProtocolJson.ToElement(function["arguments"]),
-                NativeType = ProtocolJson.To<string>(call.GetValueOrDefault("native_type")),
-                FunctionExtensionData = ReadExtensions(function, "name", "arguments"),
-                ExtensionData = ReadExtensions(call, "id", "type", "function", "name", "arguments", "namespace", "native_type")
-            });
-        }
-        return result;
-    }
-
-    private static Dictionary<string, object?> WriteRequestToolCall(CanonicalToolCall call)
-    {
-        if (string.IsNullOrEmpty(call.Id) || string.IsNullOrEmpty(call.Name)
-            || call.Arguments.ValueKind == JsonValueKind.Undefined)
-            throw new BadRequestException("A canonical request tool call requires id, name and arguments.");
-        var arguments = call.Arguments.ValueKind == JsonValueKind.String
-            ? call.Arguments.GetString()! : call.Arguments.GetRawText();
-        var function = new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["name"] = call.Name,
-            ["arguments"] = arguments
-        };
-        WriteExtensions(function, call.FunctionExtensionData);
-        var graph = new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["id"] = call.Id,
-            ["type"] = "function",
-            ["function"] = function,
-            ["namespace"] = call.Namespace,
-            ["native_type"] = call.NativeType
-        };
-        WriteExtensions(graph, call.ExtensionData, "name", "arguments");
-        return graph;
-    }
-
-    private static List<CanonicalToolCall> ReadToolCalls(object? value)
-    {
-        if (value is not IEnumerable<object?> items)
-        {
-            return [];
-        }
-        var result = new List<CanonicalToolCall>();
-        foreach (var item in items)
-        {
-            if (item is not Dictionary<string, object?> call)
-            {
-                continue;
+                extensions?.Remove("server_name");
+                if (extensions?.Count == 0) extensions = null;
             }
             result.Add(new CanonicalToolCall
             {
-                Id = ProtocolJson.To<string>(call.GetValueOrDefault("id")) ?? string.Empty,
-                Name = ProtocolJson.To<string>(call.GetValueOrDefault("name")) ?? string.Empty,
-                Namespace = ProtocolJson.To<string>(call.GetValueOrDefault("namespace")),
-                Arguments = ProtocolJson.ToElement(call.GetValueOrDefault("arguments")),
-                NativeType = ProtocolJson.To<string>(call.GetValueOrDefault("native_type")),
-                ExtensionData = ReadExtensions(call, "id", "name", "namespace", "arguments", "native_type")
+                Id = ReadRequestString(preserveWireValues ? call.GetValueOrDefault("id") : call["id"], preserveWireValues) ?? string.Empty,
+                WireId = preserveWireValues ? new(call.GetValueOrDefault("id")) : null,
+                WireName = preserveWireValues ? new(function.GetValueOrDefault("name")) : null,
+                WireArguments = preserveWireValues ? new(function.GetValueOrDefault("arguments")) : null,
+                WireType = preserveWireValues ? new(call.GetValueOrDefault("type")) : null,
+                WireNativeType = preserveWireValues ? new(call.GetValueOrDefault("native_type")) : null,
+                WireNamespace = preserveWireValues ? new(call.GetValueOrDefault("namespace")) : null,
+                WireFunction = preserveWireValues && call.GetValueOrDefault("function") is not Dictionary<string, object?>
+                    ? new(call.GetValueOrDefault("function")) : null,
+                WireFunctionFields = preserveWireValues ? function.Keys.ToHashSet(StringComparer.Ordinal) : null,
+                WireFields = call.Keys.ToHashSet(StringComparer.Ordinal),
+                Name = name ?? string.Empty,
+                Namespace = ReadRequestString(call.GetValueOrDefault("namespace"), preserveWireValues),
+                Arguments = preserveWireValues ? default : ProtocolJson.ToElement(function["arguments"]),
+                NativeType = ReadRequestString(call.GetValueOrDefault("native_type"), preserveWireValues),
+                ServerName = serverName,
+                FunctionExtensionData = preserveWireValues ? null : ReadExtensions(function, "name", "arguments"),
+                WireFunctionExtensionData = preserveWireValues ? ReadWireExtensions(function, "name", "arguments") : null,
+                WireRequestExtensionData = preserveWireValues
+                    ? ReadWireExtensions(call, "id", "type", "function", "namespace", "native_type") : null,
+                ExtensionData = extensions
             });
         }
         return result;
     }
 
+    private static string? ReadRequestString(object? value, bool preserveWireValues) =>
+        preserveWireValues ? value as string : ProtocolJson.To<string>(value);
+
+    private static IReadOnlyDictionary<string, object?>? ReadWireExtensions(
+        Dictionary<string, object?> graph, params string[] reserved)
+    {
+        Dictionary<string, object?>? extensions = null;
+        foreach (var (key, value) in graph)
+        {
+            if (reserved.Contains(key, StringComparer.Ordinal)) continue;
+            extensions ??= new(StringComparer.Ordinal);
+            extensions[key] = value;
+        }
+        return extensions;
+    }
+
+    /// <summary>
+    /// 读取调用参数并沿用公开字段的既有校验，原始 wire 参数保持原值。
+    /// </summary>
+    internal static object? ReadRequestToolCallArguments(CanonicalToolCall call)
+    {
+        if (call.WireId is null && (string.IsNullOrEmpty(call.Id) || string.IsNullOrEmpty(call.Name)
+            || call.Arguments.ValueKind == JsonValueKind.Undefined))
+            throw new BadRequestException("A canonical request tool call requires id, name and arguments.");
+        return call.WireArguments is { } wireArguments ? wireArguments.Value
+            : call.Arguments.ValueKind == JsonValueKind.String
+                ? call.Arguments.GetString()! : call.Arguments.GetRawText();
+    }
+
+    /// <summary>
+    /// 写入请求调用图，强类型服务器名优先，未指定时保留旧扩展回退。
+    /// </summary>
+    internal static Dictionary<string, object?> WriteRequestToolCall(CanonicalToolCall call)
+    {
+        var arguments = ReadRequestToolCallArguments(call);
+        var function = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["name"] = call.WireName is { } name ? name.Value : call.Name,
+            ["arguments"] = arguments
+        };
+        WriteExtensions(function, call.FunctionExtensionData);
+        if (call.WireFunctionExtensionData is { } functionExtensions)
+            foreach (var (key, value) in functionExtensions) function.TryAdd(key, value);
+        var graph = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["id"] = call.WireId is { } id ? id.Value : call.Id,
+            ["type"] = call.WireType is { } type ? type.Value : "function",
+            ["function"] = call.WireFunction is { } wireFunction ? wireFunction.Value : function,
+            ["namespace"] = call.WireNamespace is { } ns ? ns.Value : call.Namespace,
+            ["native_type"] = call.WireNativeType is { } nativeType ? nativeType.Value : call.NativeType
+        };
+        if (call.ServerName is not null) graph["server_name"] = call.ServerName;
+        WriteExtensions(graph, call.ExtensionData, "name", "arguments");
+        if (call.WireRequestExtensionData is { } wireExtensions)
+            foreach (var (key, value) in wireExtensions) graph.TryAdd(key, value);
+        return graph;
+    }
+
+    /// <summary>
+    /// 写入响应调用图，类型字段保持权威，未指定服务器名时允许旧扩展回退。
+    /// </summary>
     private static Dictionary<string, object?> WriteToolCall(CanonicalToolCall call)
     {
         var graph = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["id"] = call.Id,
-            ["name"] = call.Name,
+            ["id"] = call.WireId is { } id ? id.Value : call.Id,
+            ["name"] = call.WireName is { } name ? name.Value : call.Name,
             ["namespace"] = call.Namespace,
-            ["arguments"] = ProtocolJson.ToObject(call.Arguments),
+            ["arguments"] = call.WireArguments is { } arguments ? arguments.Value
+                : (object?)call.ArgumentText ?? ProtocolJson.ToObject(call.Arguments),
             ["native_type"] = call.NativeType
         };
+        if (call.WireServerName is { } server) graph["server_name"] = server.Value;
+        else if (call.ServerName is not null) graph["server_name"] = call.ServerName;
         WriteExtensions(graph, call.ExtensionData);
         return graph;
-    }
-
-    private static List<CanonicalToolResult> ReadToolResults(object? value)
-    {
-        if (value is not IEnumerable<object?> items)
-        {
-            return [];
-        }
-        var result = new List<CanonicalToolResult>();
-        foreach (var item in items)
-        {
-            if (item is not Dictionary<string, object?> call)
-            {
-                continue;
-            }
-            result.Add(new CanonicalToolResult
-            {
-                Id = ProtocolJson.To<string>(call.GetValueOrDefault("id")) ?? string.Empty,
-                Output = ProtocolJson.ToElement(call.GetValueOrDefault("output")),
-                IsError = ProtocolJson.To<bool?>(call.GetValueOrDefault("is_error")),
-                NativeType = ProtocolJson.To<string>(call.GetValueOrDefault("native_type")),
-                ExtensionData = ReadExtensions(call, "id", "output", "is_error", "native_type")
-            });
-        }
-        return result;
     }
 
     private static Dictionary<string, object?> WriteToolResult(CanonicalToolResult result)
     {
         var graph = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["id"] = result.Id,
-            ["output"] = ProtocolJson.ToObject(result.Output),
-            ["is_error"] = result.IsError,
+            ["id"] = result.WireId is { } id ? id.Value : result.Id,
+            ["output"] = result.WireOutput is { } output ? output.Value : ProtocolJson.ToObject(result.Output),
+            ["is_error"] = result.WireIsError is { } error ? error.Value : result.IsError,
             ["native_type"] = result.NativeType
         };
         WriteExtensions(graph, result.ExtensionData);
         return graph;
-    }
-
-    private static List<JsonElement> ReadAnnotations(object? value)
-    {
-        return value is IEnumerable<object?> items
-            ? items.Select(ProtocolJson.ToElement).Where(item => item.ValueKind != JsonValueKind.Undefined).ToList()
-            : [];
-    }
-
-    private static CanonicalUsage ReadUsage(object? value)
-    {
-        return value is Dictionary<string, object?> usage
-            ? new CanonicalUsage
-            {
-                InputTokens = ProtocolJson.To<int>(usage.GetValueOrDefault("input_tokens")),
-                OutputTokens = ProtocolJson.To<int>(usage.GetValueOrDefault("output_tokens")),
-                TotalTokens = ProtocolJson.To<int>(usage.GetValueOrDefault("total_tokens")),
-                CachedTokens = ProtocolJson.To<int>(usage.GetValueOrDefault("cached_tokens")),
-                ExtensionData = ReadExtensions(
-                    usage,
-                    "input_tokens", "output_tokens", "total_tokens", "cached_tokens")
-            }
-            : new CanonicalUsage();
     }
 
     private static Dictionary<string, object?> WriteUsage(CanonicalUsage usage)
@@ -658,14 +762,14 @@ internal static class CanonicalModelMapper
         return graph;
     }
 
-    private static IReadOnlyDictionary<string, JsonElement>? ReadParameters(object? value)
+    internal static IReadOnlyDictionary<string, JsonElement>? ReadParameters(object? value)
     {
         return value is Dictionary<string, object?> parameters
             ? parameters.ToDictionary(pair => pair.Key, pair => ProtocolJson.ToElement(pair.Value), StringComparer.Ordinal)
             : null;
     }
 
-    private static Dictionary<string, object?> WriteParameters(IReadOnlyDictionary<string, JsonElement>? parameters) =>
+    internal static Dictionary<string, object?> WriteParameters(IReadOnlyDictionary<string, JsonElement>? parameters) =>
         parameters?.Where(pair => !RequestStructureFields.Contains(pair.Key))
             .ToDictionary(pair => pair.Key, pair => ProtocolJson.ToObject(pair.Value), StringComparer.Ordinal)
         ?? new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -697,6 +801,13 @@ internal static class CanonicalModelMapper
         }
     }
 }
+
+internal readonly record struct CanonicalToolOutputFields(
+    object? Name, object? Type, object? Namespace, object? NativeType, object? Parameters,
+    Dictionary<string, object?> Metadata);
+
+internal readonly record struct CanonicalFacadeMessageFields(
+    CanonicalMessage Source, List<object?> Content, List<object?>? Calls, Dictionary<string, object?> Metadata);
 
 public static class ProtocolJson
 {

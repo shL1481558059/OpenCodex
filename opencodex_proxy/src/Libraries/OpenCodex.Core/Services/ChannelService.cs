@@ -377,29 +377,7 @@ public sealed class ChannelService : IChannelService
                 }
 
                 existing.Name = nextName;
-                existing.GroupName = GroupNameValue(validated, existing.GroupName);
-                existing.Type = JsonDictionaryValue.String(validated, "type");
-                existing.BaseUrl = JsonDictionaryValue.String(validated, "baseurl");
-                existing.ApiKey = JsonDictionaryValue.String(validated, "apikey");
-                existing.AuthMode = StringOrDefault(validated, "auth_mode", "config");
-                existing.HeadersJson = JsonSerializer.Serialize(
-                    JsonDictionaryValue.Get(validated, "headers") ?? new Dictionary<string, object?>(),
-                    JsonOptions);
-                existing.TimeoutSeconds = TimeoutValue(
-                    JsonDictionaryValue.Get(validated, "timeout_seconds"),
-                    settings.DefaultTimeout);
-                existing.CircuitBreakDurationSeconds = CircuitBreakDurationSecondsValue(validated);
-                existing.RetryCount = RetryCountValue(validated);
-                existing.Priority = PriorityValue(validated, existing.Priority);
-                existing.Capacity = CapacityValue(validated, null, (existing.OwnerUserId, existing.Id), existing.Capacity);
-                existing.CompatJson = JsonSerializer.Serialize(
-                    JsonDictionaryValue.Get(validated, "compat") ?? new Dictionary<string, object?>(),
-                    JsonOptions);
-                existing.ModelsJson = JsonSerializer.Serialize(
-                    JsonDictionaryValue.Get(validated, "models") ?? new List<object?>(),
-                    JsonOptions);
-                existing.Enabled = JsonDictionaryValue.Get(validated, "enabled") is not false;
-                existing.UpdatedAt = now;
+                ApplyValidatedChannelToEntity(existing, validated, settings.DefaultTimeout, now);
                 _channelRepository.Update(existing);
                 SyncChannelModelMappings(existing);
                 return ApiOpResult<Guid>.Succeed(existing.Id);
@@ -446,31 +424,11 @@ public sealed class ChannelService : IChannelService
                 OwnerUserId = channelOwnerUserId.Value,
                 Position = 15,
                 Name = channelName,
-                GroupName = GroupNameValue(validated),
-                Type = JsonDictionaryValue.String(validated, "type"),
-                BaseUrl = JsonDictionaryValue.String(validated, "baseurl"),
-                ApiKey = JsonDictionaryValue.String(validated, "apikey"),
-                AuthMode = StringOrDefault(validated, "auth_mode", "config"),
-                HeadersJson = JsonSerializer.Serialize(
-                    JsonDictionaryValue.Get(validated, "headers") ?? new Dictionary<string, object?>(),
-                    JsonOptions),
-                TimeoutSeconds = TimeoutValue(
-                    JsonDictionaryValue.Get(validated, "timeout_seconds"),
-                    settings.DefaultTimeout),
-                CircuitBreakDurationSeconds = CircuitBreakDurationSecondsValue(validated),
-                RetryCount = RetryCountValue(validated),
-                Priority = PriorityValue(validated, 15),
-                Capacity = CapacityValue(validated, null, (channelOwnerUserId.Value, Guid.Empty), 3),
-                CompatJson = JsonSerializer.Serialize(
-                    JsonDictionaryValue.Get(validated, "compat") ?? new Dictionary<string, object?>(),
-                    JsonOptions),
-                ModelsJson = JsonSerializer.Serialize(
-                    JsonDictionaryValue.Get(validated, "models") ?? new List<object?>(),
-                    JsonOptions),
-                Enabled = JsonDictionaryValue.Get(validated, "enabled") is not false,
-                CreatedAt = now,
-                UpdatedAt = now
+                Priority = 15,
+                Capacity = 3,
+                CreatedAt = now
             };
+            ApplyValidatedChannelToEntity(newChannel, validated, settings.DefaultTimeout, now);
 
             _channelRepository.Insert(newChannel);
             SyncChannelModelMappings(newChannel);
@@ -484,6 +442,38 @@ public sealed class ChannelService : IChannelService
         {
             return ValidationFailureGuid(exception.Message);
         }
+    }
+
+    /// <summary>
+    /// 写入已校验渠道的配置，保留实体初始化或已有字段的默认规则；不修改身份、名称或创建信息。
+    /// </summary>
+    private static void ApplyValidatedChannelToEntity(
+        Channel channel,
+        IReadOnlyDictionary<string, object?> validated,
+        int defaultTimeout,
+        double now)
+    {
+        channel.GroupName = GroupNameValue(validated, channel.GroupName);
+        channel.Type = JsonDictionaryValue.String(validated, "type");
+        channel.BaseUrl = JsonDictionaryValue.String(validated, "baseurl");
+        channel.ApiKey = JsonDictionaryValue.String(validated, "apikey");
+        channel.AuthMode = StringOrDefault(validated, "auth_mode", "config");
+        channel.HeadersJson = JsonSerializer.Serialize(
+            JsonDictionaryValue.Get(validated, "headers") ?? new Dictionary<string, object?>(),
+            JsonOptions);
+        channel.TimeoutSeconds = TimeoutValue(JsonDictionaryValue.Get(validated, "timeout_seconds"), defaultTimeout);
+        channel.CircuitBreakDurationSeconds = CircuitBreakDurationSecondsValue(validated);
+        channel.RetryCount = RetryCountValue(validated);
+        channel.Priority = PriorityValue(validated, channel.Priority);
+        channel.Capacity = CapacityValue(validated, null, (channel.OwnerUserId, channel.Id), channel.Capacity);
+        channel.CompatJson = JsonSerializer.Serialize(
+            JsonDictionaryValue.Get(validated, "compat") ?? new Dictionary<string, object?>(),
+            JsonOptions);
+        channel.ModelsJson = JsonSerializer.Serialize(
+            JsonDictionaryValue.Get(validated, "models") ?? new List<object?>(),
+            JsonOptions);
+        channel.Enabled = JsonDictionaryValue.Get(validated, "enabled") is not false;
+        channel.UpdatedAt = now;
     }
 
     private ApiOpResult<IReadOnlyList<Guid>> PatchChannels(
@@ -754,64 +744,22 @@ public sealed class ChannelService : IChannelService
 
             if (existingByName.TryGetValue(matchKey, out var existing))
             {
-                existing.Type = JsonDictionaryValue.String(channel, "type");
-                existing.GroupName = GroupNameValue(channel, existing.GroupName);
-                existing.BaseUrl = JsonDictionaryValue.String(channel, "baseurl");
-                existing.ApiKey = JsonDictionaryValue.String(channel, "apikey");
-                existing.AuthMode = StringOrDefault(channel, "auth_mode", "config");
-                existing.HeadersJson = JsonSerializer.Serialize(
-                    JsonDictionaryValue.Get(channel, "headers") ?? new Dictionary<string, object?>(),
-                    JsonOptions);
-                existing.TimeoutSeconds = TimeoutValue(
-                    JsonDictionaryValue.Get(channel, "timeout_seconds"),
-                    settings.DefaultTimeout);
-                existing.CircuitBreakDurationSeconds = CircuitBreakDurationSecondsValue(channel);
-                existing.RetryCount = RetryCountValue(channel);
-                existing.Priority = PriorityValue(channel, existing.Priority);
-                existing.Capacity = CapacityValue(channel, null, (existing.OwnerUserId, existing.Id), existing.Capacity);
-                existing.CompatJson = JsonSerializer.Serialize(
-                    JsonDictionaryValue.Get(channel, "compat") ?? new Dictionary<string, object?>(),
-                    JsonOptions);
-                existing.ModelsJson = JsonSerializer.Serialize(
-                    JsonDictionaryValue.Get(channel, "models") ?? new List<object?>(),
-                    JsonOptions);
-                existing.Enabled = JsonDictionaryValue.Get(channel, "enabled") is not false;
-                existing.UpdatedAt = now;
+                ApplyValidatedChannelToEntity(existing, channel, settings.DefaultTimeout, now);
                 toUpdate.Add(existing);
             }
             else
             {
-                toInsert.Add(new Channel
+                var created = new Channel
                 {
                     Id = Guid.NewGuid(),
                     OwnerUserId = channelOwnerUserId,
                     Position = nextPosition++,
                     Name = channelName,
-                    GroupName = GroupNameValue(channel),
-                    Type = JsonDictionaryValue.String(channel, "type"),
-                    BaseUrl = JsonDictionaryValue.String(channel, "baseurl"),
-                    ApiKey = JsonDictionaryValue.String(channel, "apikey"),
-                    AuthMode = StringOrDefault(channel, "auth_mode", "config"),
-                    HeadersJson = JsonSerializer.Serialize(
-                        JsonDictionaryValue.Get(channel, "headers") ?? new Dictionary<string, object?>(),
-                        JsonOptions),
-                    TimeoutSeconds = TimeoutValue(
-                        JsonDictionaryValue.Get(channel, "timeout_seconds"),
-                        settings.DefaultTimeout),
-                    CircuitBreakDurationSeconds = CircuitBreakDurationSecondsValue(channel),
-                    RetryCount = RetryCountValue(channel),
-                    Priority = PriorityValue(channel, nextPosition - 1),
-                    Capacity = CapacityValue(channel, null, (channelOwnerUserId, Guid.Empty)),
-                    CompatJson = JsonSerializer.Serialize(
-                        JsonDictionaryValue.Get(channel, "compat") ?? new Dictionary<string, object?>(),
-                        JsonOptions),
-                    ModelsJson = JsonSerializer.Serialize(
-                        JsonDictionaryValue.Get(channel, "models") ?? new List<object?>(),
-                        JsonOptions),
-                    Enabled = JsonDictionaryValue.Get(channel, "enabled") is not false,
-                    CreatedAt = now,
-                    UpdatedAt = now
-                });
+                    Priority = nextPosition - 1,
+                    CreatedAt = now
+                };
+                ApplyValidatedChannelToEntity(created, channel, settings.DefaultTimeout, now);
+                toInsert.Add(created);
             }
         }
 

@@ -10,7 +10,6 @@ const messageMock = vi.hoisted(() => ({
   info: vi.fn(),
   warning: vi.fn(),
 }));
-vi.mock("element-plus/es/components/message/index.mjs", () => ({ ElMessage: messageMock }));
 
 const apiMock = vi.hoisted(() => ({
   listModelInfos: vi.fn(),
@@ -61,7 +60,10 @@ async function setupModels(initialUrl = "/model-catalog") {
   const wrapper = mount(
     defineComponent({
       setup() {
-        api = useModelCatalogModels();
+        api = useModelCatalogModels({
+          onSuccess: messageMock.success,
+          onError: messageMock.error,
+        });
         return () => null;
       },
     }),
@@ -174,6 +176,43 @@ describe("useModelCatalogModels URL 视图状态", () => {
 });
 
 describe("useModelCatalogModels 列表操作", () => {
+  it("加载错误在 loading 清理前提示并保留原列表/选择", async () => {
+    apiMock.listModelInfos.mockResolvedValueOnce({ models: [makeModel(1)] });
+    const { api } = await setupModels();
+    await api.load();
+    api.selection.value = ["model-1"];
+    apiMock.listModelInfos.mockRejectedValueOnce(new Error("list failed"));
+    messageMock.error.mockImplementationOnce(() => expect(api.modelsLoading.value).toBe(true));
+    await expect(api.load()).resolves.toBe(false);
+    expect(messageMock.error).toHaveBeenCalledOnce();
+    expect(messageMock.error).toHaveBeenCalledWith("list failed");
+    expect(api.models.value[0].id).toBe("model-1");
+    expect(api.selection.value).toEqual(["model-1"]);
+    expect(api.modelsLoading.value).toBe(false);
+  });
+
+  it("删除后的加载失败仍保留原错误再成功提示顺序", async () => {
+    apiMock.deleteModelInfo.mockResolvedValueOnce({});
+    apiMock.listModelInfos.mockRejectedValueOnce(new Error("reload failed"));
+    const { api } = await setupModels();
+    await expect(api.removeModel(makeModel(1))).resolves.toBe(true);
+    expect(messageMock.error).toHaveBeenCalledWith("reload failed");
+    expect(messageMock.success).toHaveBeenCalledWith("模型已停用");
+    expect(messageMock.error.mock.invocationCallOrder[0]).toBeLessThan(messageMock.success.mock.invocationCallOrder[0]);
+  });
+
+  it("卸载后在途加载失败不提示或写入", async () => {
+    let reject!: (error: Error) => void;
+    apiMock.listModelInfos.mockReturnValueOnce(new Promise((_resolve, failed) => { reject = failed; }));
+    const { api } = await setupModels();
+    const pending = api.load();
+    wrappers.pop()!.unmount();
+    reject(new Error("disposed failure"));
+    await expect(pending).resolves.toBe(false);
+    expect(messageMock.error).not.toHaveBeenCalled();
+    expect(api.models.value).toEqual([]);
+  });
+
   it("删除/停用后刷新列表并提示", async () => {
     apiMock.listModelInfos.mockResolvedValue({ models: [makeModel(1, { enabled: false })] });
     apiMock.deleteModelInfo.mockResolvedValue({ model: makeModel(1) });

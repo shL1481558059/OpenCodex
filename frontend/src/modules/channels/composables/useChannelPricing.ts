@@ -31,6 +31,12 @@ export interface UseChannelPricingOptions {
   api?: Partial<ChannelPricingApi>;
 }
 
+/** 工厂初始草稿没有渠道关系字段，打开渠道模型编辑后才由原工厂填入。 */
+export type ChannelPricingEditorDraft = ReturnType<typeof createModelEditorDraft> & {
+  request_model?: string;
+  upstream_model?: string;
+};
+
 const defaultApi: ChannelPricingApi = {
   getChannelModelInfos,
   listModelProviders,
@@ -54,7 +60,7 @@ export function useChannelPricing(options: UseChannelPricingOptions = {}) {
   const rows = ref<ChannelModelInfoItem[]>([]);
   const channel = ref<Channel | null>(null);
   const catalogText = ref("{}");
-  const draft = reactive(createModelEditorDraft());
+  const draft = reactive<ChannelPricingEditorDraft>(createModelEditorDraft());
   const providers = ref<ModelProvider[]>([]);
   const editorSnapshot = ref<string | null>(null);
 

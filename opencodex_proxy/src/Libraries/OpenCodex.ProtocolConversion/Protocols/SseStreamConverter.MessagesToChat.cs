@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using OpenCodex.ProtocolConversion.Models;
 using OpenCodex.ProtocolConversion.Streaming;
 
 namespace OpenCodex.ProtocolConversion;
@@ -15,7 +16,7 @@ public static partial class SseStreamConverter
     // 已知限制（与现有非流式 ConvertResponse 行为一致，不在流式侧隐藏）：
     //  - thinking 的 signature_delta / redacted_thinking 会被丢弃：Chat 协议的 reasoning_content 仅是纯文本，
     //    没有 Anthropic 的签名机制；多轮历史中 thinking 不可验证。不伪造签名。
-    //  - 工具名直接透传 Anthropic tool_use.name（与非流式 ChatResponseToCanonical 一致），
+    //  - 工具名直接透传 Anthropic tool_use.name，与非流式名称恢复规则保持一致，
     //    tool input 的 partial_json 原样作为 function.arguments 片段流出。
     public static async IAsyncEnumerable<string> MessagesToChatEvents(
         IAsyncEnumerable<string> upstreamLines,
@@ -76,6 +77,10 @@ public static partial class SseStreamConverter
         await foreach (var frame in MessagesToChatFrames(upstreamEvents, model, result, SkipToolNames, IncludeUsage, cancellationToken)) yield return frame.WireText;
     }
 
+    /// <summary>
+    /// Messages 来源共用类型 block 状态保存元数据/参数，Chat 索引、重复 start 与 usage 保持旧规则。
+    /// 内核产出完整帧，兼容入口只承担解析/缺省参数/序列化职责。
+    /// </summary>
     internal static async IAsyncEnumerable<SseFrame> MessagesToChatFrames(
         IAsyncEnumerable<SseEvent> upstreamEvents,
         string? model,
@@ -90,12 +95,11 @@ public static partial class SseStreamConverter
         var usage = new Dictionary<string, object?>(StringComparer.Ordinal);
         var stopReason = "end_turn";
 
-        var contentBlocks = new SortedDictionary<int, Dictionary<string, object?>>();
+        var blockStates = new SortedDictionary<int, CanonicalStreamBlockState>();
         var upstreamResponseAccumulator = result.SharedCapture?.Accumulator as MessagesStreamResponseAccumulator ?? new MessagesStreamResponseAccumulator(
             new StreamCaptureBudget(int.MaxValue, int.MaxValue));
 
         var firstRoleEmitted = false;
-        var chatToolIndexByBlock = new Dictionary<int, int>();
         var nextChatToolIndex = 0;
 
         SseFrame EmitChunk(List<object?> choices, bool ownsChoices = true)
@@ -178,7 +182,13 @@ public static partial class SseStreamConverter
                 if (TryAsObject(GetValue(payload, "content_block"), out var block))
                 {
                     var blockType = StringValue(block, "type", string.Empty);
-                    contentBlocks[index] = new Dictionary<string, object?>(block, StringComparer.Ordinal);
+                    var sourceBlock = new Dictionary<string, object?>(block, StringComparer.Ordinal);
+                    if (!blockStates.TryGetValue(index, out var blockState))
+                    {
+                        blockState = new CanonicalStreamBlockState(sourceBlock);
+                        blockStates[index] = blockState;
+                    }
+                    else blockState.Block = sourceBlock;
 
                     if (blockType == "tool_use")
                     {
@@ -189,7 +199,7 @@ public static partial class SseStreamConverter
                         }
 
                         var chatIndex = nextChatToolIndex++;
-                        chatToolIndexByBlock[index] = chatIndex;
+                        blockState.ChatToolIndex = chatIndex;
                         foreach (var line in EnsureRoleChunk())
                         {
                             yield return line;
@@ -235,15 +245,16 @@ public static partial class SseStreamConverter
                     continue;
                 }
 
-                if (!contentBlocks.TryGetValue(index, out var block))
+                if (!blockStates.TryGetValue(index, out var blockState))
                 {
-                    block = new Dictionary<string, object?>(StringComparer.Ordinal)
+                    blockState = new CanonicalStreamBlockState(new Dictionary<string, object?>(StringComparer.Ordinal)
                     {
                         ["type"] = "text",
                         ["text"] = string.Empty
-                    };
-                    contentBlocks[index] = block;
+                    });
+                    blockStates[index] = blockState;
                 }
+                var block = blockState.Block;
 
                 var deltaType = StringValue(delta, "type", string.Empty);
                 var blockType = StringValue(block, "type", string.Empty);
@@ -312,11 +323,8 @@ public static partial class SseStreamConverter
                         continue;
                     }
 
-                    if (!chatToolIndexByBlock.TryGetValue(index, out var chatIndex))
-                    {
-                        chatToolIndexByBlock[index] = nextChatToolIndex++;
-                        chatIndex = chatToolIndexByBlock[index];
-                    }
+                    var chatIndex = blockState.ChatToolIndex ?? nextChatToolIndex++;
+                    blockState.ChatToolIndex = chatIndex;
 
                     foreach (var line in EnsureRoleChunk())
                     {
@@ -407,8 +415,7 @@ public static partial class SseStreamConverter
         // 旧重载默认 true 以保持兼容，调用层可通过 IncludeUsage 精确控制。
         if (IncludeUsage)
         {
-            var promptTokens = ToInt(GetValue(usage, "input_tokens"));
-            var completionTokens = ToInt(GetValue(usage, "output_tokens"));
+            var counts = ReadCanonicalStreamTokenCounts(usage, ProtocolKind.Messages);
             var usageChunk = new Dictionary<string, object?>
             {
                 ["id"] = completionId,
@@ -416,12 +423,7 @@ public static partial class SseStreamConverter
                 ["created"] = createdAt,
                 ["model"] = responseModel,
                 ["choices"] = new List<object?>(),
-                ["usage"] = new Dictionary<string, object?>
-                {
-                    ["prompt_tokens"] = promptTokens,
-                    ["completion_tokens"] = completionTokens,
-                    ["total_tokens"] = promptTokens + completionTokens
-                }
+                ["usage"] = ProtocolConverter.CanonicalUsageToChat(counts)
             };
             yield return SseFrame.FromOwnedJson(usageChunk);
         }

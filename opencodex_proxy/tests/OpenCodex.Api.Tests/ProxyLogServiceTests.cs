@@ -86,6 +86,129 @@ public sealed class ProxyLogServiceTests : IDisposable
         Assert.Equal(2, ((Dictionary<string, object?>)lastResponse["usage"]!)["input_tokens"]);
     }
 
+    /// <summary>
+    /// 完成排队日志与直接写入共享业务字段，但前者必须保留创建和处理时间。
+    /// </summary>
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    public async Task CompletedLog_PreservesCommonFieldsAndLifecycleOwnership(
+        bool completeQueued, bool failed, bool preserveMissingModel)
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), "opencodex-proxy-log-tests", $"{Guid.NewGuid():N}.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        using (var bootstrap = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            bootstrap.Database.Migrate();
+            SeedPeakOffPeakModel(bootstrap, "phase-model", "UTC");
+        }
+        EnsureAdminUser(dbPath);
+        var service = CreateService(dbPath);
+        var payload = new Dictionary<string, object?>
+        {
+            ["model"] = "phase-model", ["previous_response_id"] = "previous"
+        };
+        var upstreamRequest = new Dictionary<string, object?> { ["model"] = "upstream-model" };
+        var metadata = new ProxyRequestMetadata("POST", "/v1/messages", "127.0.0.1",
+            new Dictionary<string, string> { ["thread-id"] = "thread-log" });
+        var parentId = service.CreateQueuedLog(new ProxyRequestLogQueuedContext(
+            "req-parent", "admin", null, payload, "phase-model", false,
+            metadata.Method, metadata.Path, metadata.ClientIp, metadata.Headers));
+        var status = failed ? 502 : 200;
+        var error = failed ? "upstream failed" : null;
+        var context = new ProxyLogContext(
+            "req-fields", "admin", TestApiKeyId, payload, upstreamRequest,
+            new Dictionary<string, object?>
+            {
+                ["model"] = "returned-model",
+                ["usage"] = new Dictionary<string, object?>
+                {
+                    ["input_tokens"] = 1000, ["cache_creation_input_tokens"] = 100,
+                    ["cache_read_input_tokens"] = 200, ["output_tokens"] = 50
+                }
+            },
+            new Dictionary<string, object?> { ["id"] = "result" }, null,
+            preserveMissingModel ? null : "phase-model",
+            preserveMissingModel ? "phase-model" : "upstream-model", TestChannelId.ToString(), "messages",
+            true, 17, status, 41, error, null, ProxyRequestTypes.Attempt, parentId);
+        double? queuedCreated = null;
+        double? queuedProcessing = null;
+        if (completeQueued)
+        {
+            var id = service.CreateQueuedLog(new ProxyRequestLogQueuedContext(
+                preserveMissingModel ? "req-historical" : "req-fields",
+                "admin", TestApiKeyId, payload, "phase-model", true,
+                metadata.Method, metadata.Path, metadata.ClientIp, metadata.Headers,
+                ProxyRequestTypes.Attempt, parentId));
+            service.MarkProcessing(id, new ProxyRequestLogProcessingContext(
+                "admin", TestApiKeyId, upstreamRequest, "phase-model", "upstream-model",
+                TestChannelId.ToString(), "messages", true));
+            using (var before = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+            {
+                var queued = before.RequestLogs.AsNoTracking().Single(item => item.Id == id);
+                queuedCreated = queued.CreatedAt;
+                queuedProcessing = queued.ProcessingStartedAt;
+            }
+            await service.CompleteLogAsync(id, context, metadata);
+        }
+        else
+        {
+            await service.WriteLogAsync(context, metadata);
+        }
+
+        using var db = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}");
+        var log = db.RequestLogs.AsNoTracking().Single(item => item.RequestType == ProxyRequestTypes.Attempt);
+        Assert.Equal(completeQueued && preserveMissingModel ? "req-historical" : "req-fields", log.RequestId);
+        Assert.Equal(db.Users.Single(item => item.Username == "admin").Id, log.OwnerUserId);
+        Assert.Equal(TestApiKeyId, log.ApiKeyId);
+        Assert.Equal(preserveMissingModel && !completeQueued ? null : "phase-model", log.Model);
+        Assert.Equal(preserveMissingModel ? "phase-model" : "upstream-model", log.UpstreamModel);
+        Assert.Equal("returned-model", log.UpstreamResponseModel);
+        Assert.Equal(TestChannelId, log.ChannelId);
+        Assert.Equal(ProxyRequestTypes.Attempt, log.RequestType);
+        Assert.Equal(parentId, log.ParentRequestLogId);
+        Assert.True(log.IsStream);
+        Assert.Equal(17, log.TtftMs);
+        Assert.Equal(41, log.DurationMs);
+        Assert.Equal(status, log.StatusCode);
+        Assert.Equal(error, log.Error);
+        Assert.Equal(failed ? ProxyRequestLifecycleStatus.Failed : ProxyRequestLifecycleStatus.Success, log.LifecycleStatus);
+        Assert.Equal(1300, log.InputTokens);
+        Assert.Equal(300, log.CachedTokens);
+        Assert.Equal(100, log.CacheWriteTokens);
+        Assert.Equal(200, log.CacheReadTokens);
+        Assert.Equal(50, log.OutputTokens);
+        Assert.Equal(0.0005d, log.Cost);
+        Assert.Equal("USD", log.CostCurrency);
+        Assert.Equal(db.ModelInfos.Single().Id, log.PricingModelInfoId);
+        Assert.Equal(db.ModelPricingPlans.Single().Id, log.PricingPlanId);
+        Assert.Equal(PricingPhases.OffPeak, log.PricingPhase);
+        Assert.NotNull(log.PricingSnapshotJson);
+        Assert.Equal("POST", log.Method);
+        Assert.Equal("/v1/messages", log.Path);
+        Assert.Equal("127.0.0.1", log.ClientIp);
+        Assert.Equal("thread:thread-log", log.ConversationKey);
+        Assert.Equal("previous", log.PreviousResponseId);
+        Assert.NotNull(log.CompletedAt);
+        if (completeQueued)
+        {
+            Assert.Equal(queuedCreated, log.CreatedAt);
+            Assert.Equal(queuedProcessing, log.ProcessingStartedAt);
+        }
+        else
+        {
+            Assert.NotNull(log.CreatedAt);
+            Assert.NotNull(log.ProcessingStartedAt);
+        }
+        var content = new LogContentStore(db).Read(log.Id);
+        Assert.Contains("upstream-model", content.Get(RequestLogContentSlot.UpstreamRequestBody), StringComparison.Ordinal);
+        Assert.Contains("result", content.Get(RequestLogContentSlot.ResponseBody), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task WriteLog_PreservesNestedMcpAuthorizationTokens()
     {

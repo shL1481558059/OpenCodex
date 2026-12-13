@@ -197,10 +197,9 @@
 
 <script setup>
 import { onMounted, ref } from "vue";
-import { ElMessageBox } from "element-plus/es/components/message-box/index.mjs";
 import { Delete, Edit, Plus, Refresh } from "@element-plus/icons-vue";
 import { useSessionStore } from "@/modules/auth/stores/session";
-import { useUnsavedChanges } from "@/shared/composables/useUnsavedChanges";
+import { confirmDiscardDraft as confirmDiscardChanges, useUnsavedChanges } from "@/shared/composables/useUnsavedChanges";
 import { useUsers } from "../composables/useUsers";
 
 // 过渡期保留 props 声明（集成阶段由 lead 统一移除）；页面不再读取 api/currentUser。
@@ -230,20 +229,6 @@ const {
 
 const userDialogVisible = ref(false);
 const resetPasswordDialogVisible = ref(false);
-
-/** 弹窗/抽屉共用的「放弃未保存修改」确认；取消返回 false。 */
-async function confirmDiscardChanges() {
-  try {
-    await ElMessageBox.confirm("放弃未保存的修改？", "未保存的修改", {
-      confirmButtonText: "放弃",
-      cancelButtonText: "继续编辑",
-      type: "warning"
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** 页面级脏状态：两个弹窗都只在打开且草稿真正有输入时算脏。 */
 function isPageDirty() {

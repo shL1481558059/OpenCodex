@@ -9,6 +9,8 @@ vi.mock("element-plus/es/components/message-box/index.mjs", () => ({ ElMessageBo
 
 import {
   confirmDiscardAllUnsavedChanges,
+  confirmDiscardDraft,
+  bindDirtyBeforeClose,
   hasUnsavedChanges,
   useUnsavedChanges,
 } from "./useUnsavedChanges";
@@ -47,6 +49,67 @@ beforeEach(() => {
 });
 
 describe("useUnsavedChanges", () => {
+  it("关闭绑定在干净状态同步 close 然后 done", () => {
+    const order: string[] = [];
+    const beforeClose = bindDirtyBeforeClose(() => false, () => order.push("close"));
+    beforeClose(() => order.push("done"));
+    expect(order).toEqual(["close", "done"]);
+    expect(messageBox.confirm).not.toHaveBeenCalled();
+  });
+
+  it("关闭绑定等待确认后按原顺序 close 和 done", async () => {
+    let resolve!: () => void;
+    messageBox.confirm.mockReturnValueOnce(new Promise<void>((done) => { resolve = done; }));
+    const order: string[] = [];
+    const beforeClose = bindDirtyBeforeClose(() => true, () => order.push("close"));
+    beforeClose(() => order.push("done"));
+    expect(order).toEqual([]);
+    resolve();
+    await flushPromises();
+    expect(order).toEqual(["close", "done"]);
+    expect(messageBox.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("关闭绑定取消确认不关闭也不调用 done", async () => {
+    messageBox.confirm.mockRejectedValueOnce(new Error("cancel"));
+    const close = vi.fn();
+    const done = vi.fn();
+    bindDirtyBeforeClose(() => true, close)(done);
+    await flushPromises();
+    expect(close).not.toHaveBeenCalled();
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it("关闭绑定调用时读取当前脏状态，不在绑定时缓存", () => {
+    let dirty = true;
+    const close = vi.fn();
+    const done = vi.fn();
+    const beforeClose = bindDirtyBeforeClose(() => dirty, close);
+    dirty = false;
+    beforeClose(done);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(messageBox.confirm).not.toHaveBeenCalled();
+  });
+
+  it("放弃草稿确认保留原文案、按钮与警告类型", async () => {
+    messageBox.confirm.mockResolvedValueOnce(undefined);
+    await expect(confirmDiscardDraft()).resolves.toBe(true);
+    expect(messageBox.confirm).toHaveBeenCalledExactlyOnceWith("放弃未保存的修改？", "未保存的修改", {
+      confirmButtonText: "放弃",
+      cancelButtonText: "继续编辑",
+      type: "warning",
+    });
+  });
+
+  it("放弃草稿取消或关闭确认不允许继续", async () => {
+    messageBox.confirm.mockRejectedValueOnce(new Error("cancel"));
+    await expect(confirmDiscardDraft()).resolves.toBe(false);
+    messageBox.confirm.mockImplementationOnce(() => { throw new Error("close"); });
+    await expect(confirmDiscardDraft()).resolves.toBe(false);
+    expect(messageBox.confirm).toHaveBeenCalledTimes(2);
+  });
+
   it("脏状态下取消确认会阻止路由离开", async () => {
     const confirm = vi.fn(() => false);
     const { router, wrapper } = await mountGuarded(true, confirm);

@@ -1,5 +1,4 @@
 import { computed, onScopeDispose, reactive, ref, watch, type Ref } from "vue";
-import { ElMessage } from "element-plus/es/components/message/index.mjs";
 import { isAbortError, toErrorMessage } from "@/shared/http/client";
 import { createRequestScope } from "@/shared/utils/async";
 import {
@@ -23,6 +22,12 @@ export interface ProviderSubmitResult {
   continueToModel: boolean;
 }
 
+export interface UseModelCatalogProvidersOptions {
+  /** 页面持有提示，调用时机沿原加载/保存/删除流程。 */
+  onSuccess: (message: string) => void;
+  onError: (message: string) => void;
+}
+
 export function emptyProviderDraft(sortOrder = 0): ProviderDraft {
   return {
     id: null,
@@ -39,7 +44,7 @@ export function emptyProviderDraft(sortOrder = 0): ProviderDraft {
  * 列表加载可被下一次刷新替代：使用请求作用域 + 代次守卫，避免旧响应覆盖新列表。
  * 提交失败保留草稿并提示；成功后才关闭弹窗并刷新列表。
  */
-export function useModelCatalogProviders() {
+export function useModelCatalogProviders(options: UseModelCatalogProvidersOptions) {
   const providers: Ref<ModelProvider[]> = ref([]);
   const providersLoading = ref(false);
   const providersLoadFailed = ref(false);
@@ -98,7 +103,7 @@ export function useModelCatalogProviders() {
     } catch (error) {
       if (isAbortError(error) || current !== generation || disposed) return false;
       providersLoadFailed.value = true;
-      ElMessage.error(toErrorMessage(error));
+      options.onError(toErrorMessage(error));
       return false;
     } finally {
       if (current === generation) providersLoading.value = false;
@@ -142,7 +147,7 @@ export function useModelCatalogProviders() {
         if (disposed) return null;
         providerDialogVisible.value = false;
         if (!(await load())) return null;
-        ElMessage.success("供应商已更新");
+        options.onSuccess("供应商已更新");
         return { created: false, code, continueToModel: false };
       }
 
@@ -153,11 +158,11 @@ export function useModelCatalogProviders() {
       createModelAfterProvider.value = false;
       providerDialogVisible.value = false;
       if (!(await load())) return null;
-      ElMessage.success("供应商已新增");
+      options.onSuccess("供应商已新增");
       return { created: true, code: createdCode, continueToModel };
     } catch (error) {
       if (isAbortError(error)) return null;
-      ElMessage.error(toErrorMessage(error));
+      options.onError(toErrorMessage(error));
       return null;
     } finally {
       providerSaving.value = false;
@@ -172,7 +177,7 @@ export function useModelCatalogProviders() {
       return true;
     } catch (error) {
       if (isAbortError(error)) return false;
-      ElMessage.error(toErrorMessage(error));
+      options.onError(toErrorMessage(error));
       return false;
     }
   }

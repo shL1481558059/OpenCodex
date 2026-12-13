@@ -36,6 +36,11 @@ export function hasUnsavedChanges(): boolean {
  */
 export async function confirmDiscardAllUnsavedChanges(): Promise<boolean> {
   if (!hasUnsavedChanges()) return true;
+  return confirmDiscardDraft();
+}
+
+/** 已确认存在草稿修改时询问是否放弃；取消或关闭确认框保持编辑。 */
+export async function confirmDiscardDraft(): Promise<boolean> {
   try {
     await ElMessageBox.confirm("放弃未保存的修改？", "未保存的修改", {
       confirmButtonText: "放弃",
@@ -46,6 +51,25 @@ export async function confirmDiscardAllUnsavedChanges(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** 绑定已有关闭动作：干净状态同步关闭，脏状态仅在确认放弃后关闭并调用 done。 */
+export function bindDirtyBeforeClose(
+  isDirty: () => boolean,
+  close: () => void,
+): (done: () => void) => void {
+  return (done) => {
+    if (!isDirty()) {
+      close();
+      done();
+      return;
+    }
+    void confirmDiscardDraft().then((discard) => {
+      if (!discard) return;
+      close();
+      done();
+    });
+  };
 }
 
 async function defaultConfirm(message: string): Promise<boolean> {

@@ -1,5 +1,4 @@
 import { computed, onScopeDispose, reactive, ref, watch, type Ref } from "vue";
-import { ElMessage } from "element-plus/es/components/message/index.mjs";
 import { isAbortError, toErrorMessage } from "@/shared/http/client";
 import {
   createModelInfo,
@@ -21,6 +20,11 @@ export interface UseModelCatalogEditorOptions {
   refreshModels: () => Promise<unknown>;
   /** 保存成功时先就地替换列表行，减少旧值闪现。 */
   applyServerModel: (model: ModelInfo) => void;
+  /** 提示由页面持有，原打开/提交/刷新和异常时机保持。 */
+  onInfo: (message: string) => void;
+  onWarning: (message: string) => void;
+  onError: (message: string) => void;
+  onSuccess: (message: string) => void;
 }
 
 /**
@@ -71,15 +75,15 @@ export function useModelCatalogEditor(options: UseModelCatalogEditorOptions) {
 
   function openModelDialog(row: ModelInfo | null = null): void {
     if (!row && options.providersLoading.value) {
-      ElMessage.info("供应商正在加载，请稍后");
+      options.onInfo("供应商正在加载，请稍后");
       return;
     }
     if (!row && options.providersLoadFailed.value) {
-      ElMessage.error("供应商加载失败，请先刷新");
+      options.onError("供应商加载失败，请先刷新");
       return;
     }
     if (!row && options.providers.value.length === 0) {
-      ElMessage.warning("请先新增供应商");
+      options.onWarning("请先新增供应商");
       options.openProviderDialog(true);
       return;
     }
@@ -110,7 +114,7 @@ export function useModelCatalogEditor(options: UseModelCatalogEditorOptions) {
     try {
       payload = buildEditorPayload(modelDraft, catalogText.value);
     } catch (error) {
-      ElMessage.error(toErrorMessage(error));
+      options.onError(toErrorMessage(error));
       return false;
     }
 
@@ -136,12 +140,12 @@ export function useModelCatalogEditor(options: UseModelCatalogEditorOptions) {
       }
 
       await options.refreshModels();
-      if (!disposed) ElMessage.success("模型信息已保存");
+      if (!disposed) options.onSuccess("模型信息已保存");
       return true;
     } catch (error) {
       if (isAbortError(error)) return false;
       // 失败保留草稿与弹窗，仅提示错误。
-      ElMessage.error(toErrorMessage(error));
+      options.onError(toErrorMessage(error));
       return false;
     } finally {
       modelSaving.value = false;

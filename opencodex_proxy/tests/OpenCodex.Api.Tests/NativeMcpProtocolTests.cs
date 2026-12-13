@@ -1,6 +1,7 @@
 using OpenCodex.Core.Errors;
 using ProtocolBadRequestException = OpenCodex.ProtocolConversion.Errors.BadRequestException;
 using OpenCodex.ProtocolConversion;
+using OpenCodex.ProtocolConversion.Models;
 using Xunit;
 
 namespace OpenCodex.Api.Tests;
@@ -32,7 +33,7 @@ public sealed class NativeMcpProtocolTests
     [Fact]
     public void AnthropicMcpToolset_WithServerDefinition_EnrichesCanonicalTool()
     {
-        var canonical = ProtocolConverter.AnthropicToolsToCanonical(
+        var canonical = ProtocolConverter.ReadCanonicalMessagesRequestTools(
             new List<object?>
             {
                 new Dictionary<string, object?>
@@ -57,14 +58,18 @@ public sealed class NativeMcpProtocolTests
                 }
             });
 
-        var tool = Assert.IsType<Dictionary<string, object?>>(Assert.Single(canonical));
-        Assert.True(ProtocolConverter.IsNativeRemoteMcpCanonicalTool(tool));
-        Assert.False(ProtocolConverter.IsLegacyNamespaceMcpCanonicalTool(tool));
-        Assert.Equal("github", tool["server_label"]);
-        Assert.Equal("https://mcp.example.test/github", tool["server_url"]);
-        Assert.Equal("secret", tool["authorization"]);
+        var tool = Assert.Single(canonical);
+        var metadata = tool.WireExtensionData!;
+        Assert.Equal("mcp", tool.NativeType);
+        Assert.Equal("remote", metadata["mcp_kind"]);
+        Assert.Null(tool.Namespace);
+        Assert.Equal("github", tool.WireName!.Value.Value);
+        Assert.Equal("github", metadata["server_label"]);
+        Assert.Equal("https://mcp.example.test/github", metadata["server_url"]);
+        Assert.Equal("secret", metadata["authorization"]);
 
-        var servers = ProtocolConverter.BuildAnthropicMcpServers(canonical);
+        var fields = canonical.Select(CanonicalModelMapper.ReadToolOutputFields).ToList();
+        var servers = ProtocolConverter.BuildAnthropicMcpServers(fields);
         var server = Assert.IsType<Dictionary<string, object?>>(Assert.Single(servers));
         Assert.Equal("url", server["type"]);
         Assert.Equal("github", server["name"]);
@@ -133,7 +138,7 @@ public sealed class NativeMcpProtocolTests
     [Fact]
     public void AnthropicConnectorWithoutServerUrl_CannotBeConvertedToResponses()
     {
-        var canonical = ProtocolConverter.AnthropicToolsToCanonical(
+        var canonical = ProtocolConverter.ReadCanonicalMessagesRequestTools(
             new List<object?>
             {
                 new Dictionary<string, object?>
@@ -145,7 +150,8 @@ public sealed class NativeMcpProtocolTests
             null);
 
         var exception = Assert.Throws<ProtocolBadRequestException>(() =>
-            ProtocolConverter.EnsureRemoteMcpToolsConvertible(canonical, ProtocolConverter.Responses));
+            ProtocolConverter.RenderCanonicalResponsesRequest(
+                new CanonicalRequest { Model = "upstream", SourceProtocol = ProtocolKind.Messages, Tools = canonical }, false));
 
         Assert.Contains("requires server_label and one of server_url", exception.Message, StringComparison.Ordinal);
     }

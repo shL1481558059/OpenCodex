@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using OpenCodex.Core.Errors;
 using OpenCodex.Core.Services.MultiAgent;
 using OpenCodex.CoreBase.Abstractions;
@@ -8,6 +9,86 @@ namespace OpenCodex.Api.Tests;
 
 public sealed class MultiAgentLifecycleTests
 {
+    /// <summary>
+    /// 协调器处理有效和无效注入都释放租约，无效响应不启动模型且保留取消传播。
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InjectionLeaseIsReleasedForAcceptedAndRejectedResponse(bool accepted)
+    {
+        var run = Run();
+        run.ModelTurns = 1;
+        var root = run.Agents["/root"];
+        root.Status = "tool_wait";
+        var call = Call("external", new { value = "test" });
+        call["call_id"] = "call-test";
+        root.History.Add(call);
+        run.PendingCalls.Add("call-test", root.Name);
+        var channel = Channel.CreateUnbounded<MultiAgentInjection>();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var released = 0;
+        var modelCalls = 0;
+        var events = new List<Dictionary<string, object?>>();
+        var runtime = new MultiAgentRuntime(run,
+            (_, _) =>
+            {
+                modelCalls++;
+                return Task.FromResult(Response(Message("FINAL")));
+            },
+            item =>
+            {
+                events.Add(item);
+                var type = JsonDictionaryValue.String(item, "type");
+                if (type == "response.created")
+                {
+                    var response = Assert.IsType<Dictionary<string, object?>>(item["response"]);
+                    Assert.True(channel.Writer.TryWrite(new MultiAgentInjection
+                    {
+                        ResponseId = accepted ? JsonDictionaryValue.String(response, "id") : "unknown-response",
+                        Input =
+                        [
+                            new Dictionary<string, object?>
+                            {
+                                ["type"] = "function_call_output", ["call_id"] = "call-test", ["output"] = "done"
+                            }
+                        ],
+                        QueueLease = new TestInjectionLease(() => released++)
+                    }));
+                }
+                if (type == "response.inject.failed") stop.Cancel();
+                return Task.CompletedTask;
+            }, () => Task.CompletedTask);
+
+        if (accepted)
+        {
+            var response = await runtime.ExecuteAsync(new(), stop.Token, channel.Reader);
+            Assert.Equal("completed", JsonDictionaryValue.String(response, "status"));
+            Assert.True(run.Finished);
+            Assert.Equal(1, modelCalls);
+            Assert.Empty(run.PendingCalls);
+            Assert.Contains("call-test", run.ReceivedCalls);
+            Assert.Single(root.History.OfType<Dictionary<string, object?>>(),
+                item => JsonDictionaryValue.String(item, "type") == "function_call_output");
+            Assert.Contains(events, item => JsonDictionaryValue.String(item, "type") == "response.inject.created");
+        }
+        else
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runtime.ExecuteAsync(new(), stop.Token, channel.Reader));
+            Assert.Equal(0, modelCalls);
+            Assert.False(run.Finished);
+            Assert.Contains("call-test", run.PendingCalls.Keys);
+            Assert.DoesNotContain("call-test", run.ReceivedCalls);
+            Assert.Contains(events, item => JsonDictionaryValue.String(item, "type") == "response.inject.failed");
+        }
+        Assert.Equal(1, released);
+    }
+
+    private sealed class TestInjectionLease(Action release) : IDisposable
+    {
+        public void Dispose() => release();
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

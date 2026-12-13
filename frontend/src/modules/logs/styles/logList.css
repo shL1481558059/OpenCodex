@@ -1,0 +1,41 @@
+/* 日志桌面与移动列表共用的单元格布局，仅作用于两个领域列表根类。 */
+.log-table .log-cell-stack,
+.log-mobile-list .log-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.35;
+}
+
+.log-table .log-cell-stack__line,
+.log-mobile-list .log-cell-stack__line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.log-table .log-cell-stack__label,
+.log-mobile-list .log-cell-stack__label {
+  color: var(--el-text-color-secondary);
+  flex: 0 0 auto;
+}
+
+.log-table .log-cell-stack__value,
+.log-mobile-list .log-cell-stack__value {
+  min-width: 0;
+  word-break: break-all;
+}
+
+.log-table .token-cell,
+.log-mobile-list .token-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.log-table .token-cell__pill,
+.log-mobile-list .token-cell__pill {
+  flex: 0 0 auto;
+}

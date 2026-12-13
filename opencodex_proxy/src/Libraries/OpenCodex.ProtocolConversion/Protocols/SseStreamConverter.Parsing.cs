@@ -1,4 +1,5 @@
 using System.Text.Json;
+using OpenCodex.ProtocolConversion.Models;
 using OpenCodex.ProtocolConversion.Streaming;
 
 namespace OpenCodex.ProtocolConversion;
@@ -53,66 +54,90 @@ public static partial class SseStreamConverter
     private static Dictionary<string, object?> ChatUsageToResponsesUsage(
         IReadOnlyDictionary<string, object?> usage)
     {
-        var inputTokens = ToInt(GetValue(usage, "prompt_tokens"));
-        var outputTokens = ToInt(GetValue(usage, "completion_tokens"));
-        var responseUsage = new Dictionary<string, object?>
-        {
-            ["input_tokens"] = inputTokens,
-            ["output_tokens"] = outputTokens,
-            ["total_tokens"] = inputTokens + outputTokens
-        };
+        var counts = ReadCanonicalStreamTokenCounts(usage, ProtocolKind.Chat);
+        var inputTokens = counts.InputTokens;
+        var outputTokens = counts.OutputTokens;
+        IReadOnlyDictionary<string, object?>? inputDetails = null;
+        IReadOnlyDictionary<string, object?>? outputDetails = null;
+        var cachedTokens = 0;
 
         if (TryAsObject(GetValue(usage, "prompt_tokens_details"), out var promptDetails)
             && promptDetails.Count > 0)
         {
-            responseUsage["input_tokens_details"] = new Dictionary<string, object?>
+            cachedTokens = ToInt(GetValue(promptDetails, "cached_tokens"));
+            inputDetails = new Dictionary<string, object?>
             {
-                ["cached_tokens"] = ToInt(GetValue(promptDetails, "cached_tokens"))
+                ["cached_tokens"] = cachedTokens
             };
         }
-        else if (TryAsObject(GetValue(usage, "input_tokens_details"), out var inputDetails)
-                 && inputDetails.Count > 0)
+        else if (TryAsObject(GetValue(usage, "input_tokens_details"), out var fallbackDetails)
+                 && fallbackDetails.Count > 0)
         {
-            responseUsage["input_tokens_details"] = inputDetails;
+            inputDetails = fallbackDetails;
+            cachedTokens = ToInt(GetValue(fallbackDetails, "cached_tokens"));
         }
 
         if (TryAsObject(GetValue(usage, "completion_tokens_details"), out var completionDetails)
             && completionDetails.Count > 0)
         {
-            var outputDetails = new Dictionary<string, object?>(StringComparer.Ordinal);
+            var details = new Dictionary<string, object?>(StringComparer.Ordinal);
             if (GetValue(completionDetails, "reasoning_tokens") is not null)
             {
-                outputDetails["reasoning_tokens"] = ToInt(GetValue(completionDetails, "reasoning_tokens"));
+                details["reasoning_tokens"] = ToInt(GetValue(completionDetails, "reasoning_tokens"));
             }
 
-            if (outputDetails.Count > 0)
+            if (details.Count > 0)
             {
-                responseUsage["output_tokens_details"] = outputDetails;
+                outputDetails = details;
             }
         }
 
-        return responseUsage;
+        return WriteCanonicalStreamUsageToResponses(new CanonicalUsage
+        {
+            InputTokens = inputTokens, OutputTokens = outputTokens, TotalTokens = inputTokens + outputTokens,
+            CachedTokens = cachedTokens
+        }, inputDetails, outputDetails);
     }
 
     private static Dictionary<string, object?> MessagesUsageToResponsesUsage(
         IReadOnlyDictionary<string, object?> usage)
     {
-        var inputTokens = ToInt(GetValue(usage, "input_tokens"));
-        var outputTokens = ToInt(GetValue(usage, "output_tokens"));
+        var counts = ReadCanonicalStreamTokenCounts(usage, ProtocolKind.Messages);
+        var inputTokens = counts.InputTokens;
+        var outputTokens = counts.OutputTokens;
         var cacheCreation = ToInt(GetValue(usage, "cache_creation_input_tokens"));
         var cacheRead = ToInt(GetValue(usage, "cache_read_input_tokens"));
         var cachedTokens = cacheCreation + cacheRead;
         var totalInput = inputTokens + cachedTokens;
-        return new Dictionary<string, object?>
+        return WriteCanonicalStreamUsageToResponses(new CanonicalUsage
         {
-            ["input_tokens"] = totalInput,
-            ["output_tokens"] = outputTokens,
-            ["total_tokens"] = totalInput + outputTokens,
-            ["input_tokens_details"] = new Dictionary<string, object?>
-            {
-                ["cached_tokens"] = cachedTokens
-            }
-        };
+            InputTokens = totalInput, OutputTokens = outputTokens, TotalTokens = totalInput + outputTokens,
+            CachedTokens = cachedTokens
+        }, new Dictionary<string, object?> { ["cached_tokens"] = cachedTokens }, null);
+    }
+
+    /// <summary>
+    /// 计数共用 Canonical 写入；SSE 明细保留零/负值、原始扩展与引用，不套用非流式省略规则。
+    /// </summary>
+    private static Dictionary<string, object?> WriteCanonicalStreamUsageToResponses(
+        CanonicalUsage usage, IReadOnlyDictionary<string, object?>? inputDetails,
+        IReadOnlyDictionary<string, object?>? outputDetails)
+    {
+        var result = ProtocolConverter.CanonicalUsageToResponses(usage);
+        if (inputDetails is not null) result["input_tokens_details"] = inputDetails;
+        if (outputDetails is not null) result["output_tokens_details"] = outputDetails;
+        return result;
+    }
+
+    /// <summary>
+    /// 来源计数按旧字段和数字规则读取；缓存与明细由对应协议边界单独保留。
+    /// </summary>
+    private static CanonicalUsage ReadCanonicalStreamTokenCounts(
+        IReadOnlyDictionary<string, object?> usage, ProtocolKind source)
+    {
+        var inputTokens = ToInt(GetValue(usage, source == ProtocolKind.Chat ? "prompt_tokens" : "input_tokens"));
+        var outputTokens = ToInt(GetValue(usage, source == ProtocolKind.Chat ? "completion_tokens" : "output_tokens"));
+        return new() { InputTokens = inputTokens, OutputTokens = outputTokens, TotalTokens = inputTokens + outputTokens };
     }
 
     private static Dictionary<string, object?> ParseJsonObject(string json)

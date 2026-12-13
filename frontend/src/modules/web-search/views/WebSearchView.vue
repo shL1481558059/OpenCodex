@@ -263,9 +263,8 @@
 <script setup>
 import { onMounted, ref } from "vue";
 import { ElMessage } from "element-plus/es/components/message/index.mjs";
-import { ElMessageBox } from "element-plus/es/components/message-box/index.mjs";
 import { Delete, Download, Edit, Plus, Refresh, Upload } from "@element-plus/icons-vue";
-import { useUnsavedChanges } from "@/shared/composables/useUnsavedChanges";
+import { confirmDiscardDraft as confirmDiscardChanges, useUnsavedChanges } from "@/shared/composables/useUnsavedChanges";
 import { useWebSearchConfig } from "../composables/useWebSearchConfig";
 import {
   displayMs,
@@ -316,20 +315,6 @@ const {
     error: (message) => ElMessage.error(message),
   },
 });
-
-/** 弹窗/抽屉共用的「放弃未保存修改」确认；取消返回 false。 */
-async function confirmDiscardChanges() {
-  try {
-    await ElMessageBox.confirm("放弃未保存的修改？", "未保存的修改", {
-      confirmButtonText: "放弃",
-      cancelButtonText: "继续编辑",
-      type: "warning"
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function requestCloseWebSearchKeyDrawer() {
   if (!webSearchKeyDraftDirty.value) {

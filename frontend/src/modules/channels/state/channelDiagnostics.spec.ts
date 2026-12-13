@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   buildChannelTestRequest,
   createBulkTestRow,
+  createEmptyTestResult,
   formatBulkTestResult,
+  hasChannelTestDetails,
   markUnfinishedBulkRowsCancelled,
   resetBulkTestRows,
   summarizeBulkTestRows
@@ -53,6 +55,29 @@ describe("createBulkTestRow", () => {
     const row = createBulkTestRow(channel("c2"), 1);
     expect(row.model).toBe("");
     expect(row.modelOptions).toEqual([]);
+  });
+});
+
+describe("hasChannelTestDetails", () => {
+  it("无结果或无详情时不展示", () => {
+    expect(hasChannelTestDetails(null)).toBe(false);
+    expect(hasChannelTestDetails(undefined)).toBe(false);
+    expect(hasChannelTestDetails(createEmptyTestResult())).toBe(false);
+  });
+
+  it("原空详情对象仍属于可展示详情", () => {
+    const result = createEmptyTestResult();
+    result.details = {};
+    expect(hasChannelTestDetails(result)).toBe(true);
+  });
+
+  it("只有原始事件也可展示，类型谓词不修改结果", () => {
+    const result = createEmptyTestResult();
+    const event = { event: "response.completed", data: {} };
+    result.raw_events.push(event);
+    expect(hasChannelTestDetails(result)).toBe(true);
+    expect(result.details).toBeNull();
+    expect(result.raw_events).toEqual([event]);
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { effectScope, nextTick } from "vue";
+import { flushPromises } from "@vue/test-utils";
 
 const messageMock = vi.hoisted(() => ({
   error: vi.fn(),
@@ -7,7 +8,6 @@ const messageMock = vi.hoisted(() => ({
   info: vi.fn(),
   warning: vi.fn(),
 }));
-vi.mock("element-plus/es/components/message/index.mjs", () => ({ ElMessage: messageMock }));
 
 const apiMock = vi.hoisted(() => ({
   listModelProviders: vi.fn(),
@@ -31,7 +31,10 @@ const provider: ModelProvider = {
 
 function setupProviders() {
   const scope = effectScope();
-  const api = scope.run(() => useModelCatalogProviders());
+  const api = scope.run(() => useModelCatalogProviders({
+    onSuccess: messageMock.success,
+    onError: messageMock.error,
+  }));
   if (!api) throw new Error("composable did not initialize");
   return { api, scope };
 }
@@ -43,6 +46,81 @@ beforeEach(() => {
 });
 
 describe("useModelCatalogProviders 草稿脏状态", () => {
+  it("加载失败在 loading 清理前提示一次，并保留已加载列表", async () => {
+    const { api, scope } = setupProviders();
+    await api.load();
+    apiMock.listModelProviders.mockRejectedValueOnce(new Error("providers failed"));
+    messageMock.error.mockImplementationOnce(() => {
+      expect(api.providersLoading.value).toBe(true);
+      expect(api.providersLoadFailed.value).toBe(true);
+    });
+    await expect(api.load()).resolves.toBe(false);
+    expect(messageMock.error).toHaveBeenCalledOnce();
+    expect(messageMock.error).toHaveBeenCalledWith("providers failed");
+    expect(api.providers.value).toEqual([provider]);
+    expect(api.providersLoading.value).toBe(false);
+    scope.stop();
+  });
+
+  it("旧加载错误不提示或覆盖新一轮状态", async () => {
+    const { api, scope } = setupProviders();
+    let reject!: (error: Error) => void;
+    apiMock.listModelProviders.mockReturnValueOnce(new Promise((_resolve, failed) => { reject = failed; }));
+    const stale = api.load();
+    await api.load();
+    reject(new Error("stale failure"));
+    await stale;
+    expect(messageMock.error).not.toHaveBeenCalled();
+    expect(api.providersLoadFailed.value).toBe(false);
+    expect(api.providers.value).toEqual([provider]);
+    scope.stop();
+  });
+
+  it("更新先关闭再重载，重载完成后只提示一次成功", async () => {
+    const { api, scope } = setupProviders();
+    let resolve!: (result: { providers: ModelProvider[] }) => void;
+    apiMock.updateModelProvider.mockResolvedValueOnce({});
+    apiMock.listModelProviders.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    api.openEditDialog(provider);
+    api.providerDraft.name = "Changed";
+    const pending = api.submit();
+    await flushPromises();
+    expect(api.providerDialogVisible.value).toBe(false);
+    expect(api.providerSaving.value).toBe(true);
+    expect(messageMock.success).not.toHaveBeenCalled();
+    resolve({ providers: [provider] });
+    await expect(pending).resolves.toMatchObject({ created: false, code: "openai" });
+    expect(messageMock.success).toHaveBeenCalledOnce();
+    expect(messageMock.success).toHaveBeenCalledWith("供应商已更新");
+    expect(api.providerSaving.value).toBe(false);
+    scope.stop();
+  });
+
+  it("新增后的重载失败不发成功提示，保持已经关闭的弹窗", async () => {
+    const { api, scope } = setupProviders();
+    apiMock.createModelProvider.mockResolvedValueOnce({ provider });
+    apiMock.listModelProviders.mockRejectedValueOnce(new Error("reload failed"));
+    api.openCreateDialog();
+    api.providerDraft.code = "openai";
+    api.providerDraft.name = "OpenAI";
+    await expect(api.submit()).resolves.toBeNull();
+    expect(api.providerDialogVisible.value).toBe(false);
+    expect(messageMock.error).toHaveBeenCalledWith("reload failed");
+    expect(messageMock.success).not.toHaveBeenCalled();
+    scope.stop();
+  });
+
+  it("删除失败提示一次，AbortError 不新增提示", async () => {
+    const { api, scope } = setupProviders();
+    apiMock.deleteModelProvider.mockRejectedValueOnce(new Error("remove failed"));
+    await expect(api.remove(provider)).resolves.toBe(false);
+    expect(messageMock.error).toHaveBeenCalledWith("remove failed");
+    apiMock.deleteModelProvider.mockRejectedValueOnce(new DOMException("aborted", "AbortError"));
+    await expect(api.remove(provider)).resolves.toBe(false);
+    expect(messageMock.error).toHaveBeenCalledOnce();
+    scope.stop();
+  });
+
   it("新增供应商弹窗打开但未修改时不脏", () => {
     const { api } = setupProviders();
     api.openCreateDialog(false);

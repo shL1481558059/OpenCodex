@@ -1,142 +1,90 @@
 using OpenCodex.ProtocolConversion.Errors;
-using OpenCodex.ProtocolConversion.Streaming;
+using OpenCodex.ProtocolConversion.Models;
 
 namespace OpenCodex.ProtocolConversion;
 
 public static partial class ProtocolConverter
 {
-    internal static Dictionary<string, object?> ToFacadeCanonicalRequest(
-        Dictionary<string, object?> payload, string protocol, IReadOnlyDictionary<string, object?>? compat)
+    /// <summary>
+    /// 门面直接在类型历史上恢复声明身份和 custom 原文，公开严格读取保留在最终边界。
+    /// </summary>
+    private static IList<CanonicalMessage> NormalizeFacadeRequestInvocations(
+        Dictionary<string, object?> owned, string protocol, IList<CanonicalMessage> messages, IList<CanonicalToolDefinition> tools)
     {
-        var owned = AsObject(DeepCopy(payload));
-        var canonical = ToCanonicalRequest(owned, protocol, compat, null, null);
-        var declaredNames = BuildResponsesToolWireNamePlan(ListValue(canonical, "tools"));
-        if (protocol != Responses)
-        {
-            foreach (var message in ListValue(canonical, "messages").OfType<Dictionary<string, object?>>())
-            foreach (var call in ListValue(message, "tool_calls").OfType<Dictionary<string, object?>>())
-            {
-                var function = ObjectValue(call, "function");
-                if (declaredNames.TryResolveInbound(GetString(function, "name")!, GetString(call, "namespace"), out var name))
-                {
-                    function["name"] = name.ResponsesName;
-                    call["namespace"] = name.Namespace;
-                }
-            }
-            return canonical;
-        }
-
-        var invocations = ListValue(owned, "input").OfType<Dictionary<string, object?>>()
+        var declaredNames = BuildResponsesToolWireNamePlan(tools);
+        var invocations = protocol == Responses ? ListValue(owned, "input").OfType<Dictionary<string, object?>>()
             .Where(IsResponsesToolCallLike)
-            .ToDictionary(item => Convert.ToString(GetValue(item, "call_id") ?? GetValue(item, "id"))!, StringComparer.Ordinal);
-        foreach (var message in ListValue(canonical, "messages").OfType<Dictionary<string, object?>>())
+            .ToDictionary(item => Convert.ToString(GetValue(item, "call_id") ?? GetValue(item, "id"))!, StringComparer.Ordinal) : null;
+        var result = new List<CanonicalMessage>(messages.Count);
+        foreach (var message in messages)
         {
-            foreach (var call in ListValue(message, "tool_calls").OfType<Dictionary<string, object?>>())
+            if (message.ToolCalls is null)
             {
-                if (!invocations.TryGetValue(Convert.ToString(call["id"])!, out var invocation)) continue;
-                var type = GetString(invocation, "type")!;
-                var function = ObjectValue(call, "function");
-                function["name"] = ResponsesToolCallName(invocation);
-                call["namespace"] = GetValue(invocation, "namespace");
-                call["native_type"] = type == "custom_tool_call" ? "custom" : type[..^"_call".Length];
-                if (type == "custom_tool_call")
-                {
-                    if (GetValue(invocation, "input") is not string input)
-                        throw new BadRequestException("A custom tool call requires its raw string input.");
-                    function["arguments"] = input;
-                }
-                else if (type == "function_call")
-                {
-                    var arguments = ResponsesToolCallArguments(invocation);
-                    function["arguments"] = arguments is string text ? text : JsonDumps(arguments);
-                }
+                result.Add(message);
+                continue;
             }
+            var calls = new List<CanonicalToolCall>(message.ToolCalls.Count);
+            foreach (var call in message.ToolCalls)
+            {
+                var restored = call;
+                if (protocol != Responses)
+                {
+                    var name = NormalizeJsonValue(call.WireName is { } rawName ? rawName.Value : call.Name) as string;
+                    var ns = NormalizeJsonValue(call.WireNamespace is { } rawNamespace ? rawNamespace.Value : call.Namespace) as string;
+                    if (declaredNames.TryResolveInbound(name!, ns, out var entry))
+                        restored = CopyFacadeRestoredInvocation(call, entry.ResponsesName, entry.Namespace, null, false, null);
+                }
+                else if (invocations!.TryGetValue(Convert.ToString(call.WireId is { } id ? id.Value : call.Id)!, out var invocation))
+                {
+                    var type = GetString(invocation, "type")!;
+                    CanonicalWireValue? arguments = null;
+                    if (type == "custom_tool_call")
+                    {
+                        if (GetValue(invocation, "input") is not string input)
+                            throw new BadRequestException("A custom tool call requires its raw string input.");
+                        arguments = new(input);
+                    }
+                    else if (type == "function_call")
+                    {
+                        var value = ResponsesToolCallArguments(invocation);
+                        arguments = new(value is string text ? text : JsonDumps(value));
+                    }
+                    restored = CopyFacadeRestoredInvocation(call, ResponsesToolCallName(invocation),
+                        GetValue(invocation, "namespace"), type == "custom_tool_call" ? "custom" : type[..^"_call".Length],
+                        true, arguments);
+                }
+                calls.Add(restored);
+            }
+            result.Add(CopyCanonicalHistoryMessage(message, calls));
         }
-        return canonical;
+        return result;
     }
 
-    internal static RequestConversionResult ConvertFacadeCanonicalRequest(
-        Dictionary<string, object?> canonical, string? sourceProtocol, string targetProtocol,
-        string upstreamModel, IReadOnlyDictionary<string, object?>? compat)
+    /// <summary>
+    /// 只替换恢复的身份/参数字段，原调用扩展与 wire 形态保留；字段存在性同步更新。
+    /// </summary>
+    private static CanonicalToolCall CopyFacadeRestoredInvocation(
+        CanonicalToolCall source, string name, object? ns, string? nativeType, bool updateNative,
+        CanonicalWireValue? arguments)
     {
-        ValidateCanonicalRequestSemanticCompatibility(ObjectValue(canonical, "params"), sourceProtocol, targetProtocol);
-        canonical["model"] = upstreamModel;
-        if (sourceProtocol == Chat && targetProtocol == Chat)
+        var fields = source.WireFields?.ToHashSet(StringComparer.Ordinal);
+        fields?.Add("namespace");
+        if (updateNative) fields?.Add("native_type");
+        var functionFields = source.WireFunctionFields?.ToHashSet(StringComparer.Ordinal);
+        functionFields?.Add("name");
+        if (arguments is not null) functionFields?.Add("arguments");
+        return new()
         {
-            var samePlan = BuildResponsesToolWireNamePlan(ListValue(canonical, "tools"));
-            foreach (var message in ListValue(canonical, "messages").OfType<Dictionary<string, object?>>())
-            foreach (var call in ListValue(message, "tool_calls").OfType<Dictionary<string, object?>>())
-            {
-                var function = ObjectValue(call, "function");
-                if (samePlan.TryResolveInbound(GetString(function, "name")!, GetString(call, "namespace"), out var name))
-                    function["name"] = name.WireName;
-            }
-            var same = FromCanonicalRequest(canonical, Chat, samePlan, preserveExtensions: true);
-            var originalMessages = ListValue(canonical, "messages");
-            var projectedMessages = ListValue(same, "messages");
-            for (var index = 0; index < originalMessages.Count; index++)
-            {
-                var original = (Dictionary<string, object?>)originalMessages[index]!;
-                var projected = (Dictionary<string, object?>)projectedMessages[index]!;
-                foreach (var (key, value) in original) projected.TryAdd(key, value);
-            }
-            SanitizeRequestToolSchemas(same, Chat);
-            SanitizeRequestToolChoiceConsistency(same);
-            return new RequestConversionResult(same, samePlan.Mappings);
-        }
-
-        // Responses is a deliberate lossless tool bridge, never a guessed source identity.
-        // Reuse the existing declaration/history/name-plan/compat pipeline after origin validation.
-        var bridge = FromCanonicalRequest(canonical, Responses, null, preserveExtensions: true);
-        RestoreFacadeResponsesInvocations(bridge, canonical);
-        if (canonical.GetValueOrDefault("tool_choice") is Dictionary<string, object?> choice
-            && bridge.GetValueOrDefault("tool_choice") is Dictionary<string, object?> projectedChoice
-            && choice.TryGetValue("namespace", out var choiceNamespace))
-            projectedChoice["namespace"] = choiceNamespace;
-        if (targetProtocol == Responses)
-        {
-            SanitizeRequestToolChoiceConsistency(bridge);
-            return new RequestConversionResult(bridge, null);
-        }
-
-        var tools = ResponsesRequestToolsToCanonical(bridge, compat);
-        var plan = BuildResponsesToolWireNamePlan(tools);
-        var normalized = ToCanonicalRequest(bridge, Responses, compat, plan, tools);
-        var result = FromCanonicalRequest(normalized, targetProtocol, plan, sourceProtocol == targetProtocol);
-        SanitizeRequestToolChoiceConsistency(result);
-        return new RequestConversionResult(result, plan.Mappings);
+            Id = source.Id, Name = name, Namespace = ns as string, Arguments = source.Arguments,
+            ArgumentText = source.ArgumentText, NativeType = updateNative ? nativeType : source.NativeType,
+            ServerName = source.ServerName, ExtensionData = source.ExtensionData, FunctionExtensionData = source.FunctionExtensionData,
+            WireId = source.WireId, WireName = new(name), WireNamespace = new(ns),
+            WireArguments = arguments ?? source.WireArguments, WireType = source.WireType,
+            WireNativeType = updateNative ? new(nativeType) : source.WireNativeType,
+            WireFunction = source.WireFunction, WireFields = fields, WireFunctionFields = functionFields,
+            WireServerName = source.WireServerName, WireRequestExtensionData = source.WireRequestExtensionData,
+            WireFunctionExtensionData = source.WireFunctionExtensionData
+        };
     }
 
-    private static void RestoreFacadeResponsesInvocations(
-        Dictionary<string, object?> responseRequest, Dictionary<string, object?> canonical)
-    {
-        var names = BuildResponsesToolWireNamePlan(ListValue(canonical, "tools"));
-        var calls = ListValue(canonical, "messages").OfType<Dictionary<string, object?>>()
-            .SelectMany(message => ListValue(message, "tool_calls").OfType<Dictionary<string, object?>>())
-            .ToDictionary(call => Convert.ToString(call["id"])!, StringComparer.Ordinal);
-        foreach (var item in ListValue(responseRequest, "input").OfType<Dictionary<string, object?>>())
-        {
-            var type = GetString(item, "type");
-            if (type is not ("function_call" or "function_call_output")) continue;
-            if (!calls.TryGetValue(Convert.ToString(item["call_id"])!, out var call)) continue;
-            if (type == "function_call")
-            {
-                var function = ObjectValue(call, "function");
-                item["name"] = function["name"];
-                if (HasNonNullValue(call, "namespace")) item["namespace"] = call["namespace"];
-                if (names.TryResolveInbound(GetString(function, "name")!, GetString(call, "namespace"), out var name))
-                {
-                    item["name"] = name.ResponsesName;
-                    if (!string.IsNullOrEmpty(name.Namespace)) item["namespace"] = name.Namespace;
-                }
-                if (GetString(call, "native_type") == "custom")
-                {
-                    item["type"] = "custom_tool_call";
-                    item["input"] = function["arguments"];
-                    item.Remove("arguments");
-                }
-            }
-            else if (GetString(call, "native_type") == "custom") item["type"] = "custom_tool_call_output";
-        }
-    }
 }

@@ -28,9 +28,8 @@ public sealed partial class NativeClientSessionStore : IDisposable
         internal void Tick()
         {
             if (!_store.TryGetTarget(out var target)) { Timer?.Dispose(); return; }
-            if (!target._indexGate.Wait(0)) return;
-            try { target.Sweep(force: true); }
-            finally { target._indexGate.Release(); }
+            if (target.TryAcquireIndexScope() is not { } indexScope) return;
+            using (indexScope) target.Sweep(force: true);
         }
     }
 
@@ -71,9 +70,7 @@ public sealed partial class NativeClientSessionStore : IDisposable
         Touch(session);
         Interlocked.Decrement(ref session.RequestReferences);
         if (!_disposed) return;
-        _indexGate.Wait();
-        try { Sweep(); }
-        finally { _indexGate.Release(); }
+        using (AcquireIndexScope()) Sweep();
     }
 
     private void MakeRoom(Guid owner, int count, string? protectedRoot = null)
@@ -146,32 +143,26 @@ public sealed partial class NativeClientSessionStore : IDisposable
 
     internal async Task CleanupAsync(CancellationToken ct = default)
     {
-        await _indexGate.WaitAsync(ct);
-        try { Sweep(force: true); }
-        finally { _indexGate.Release(); }
+        using (await AcquireIndexScopeAsync(ct)) Sweep(force: true);
     }
 
     internal async Task<(int Sessions, int Groups, int Responses, int Replays, int Pools, long Bytes,
         int SafetyIdentities, int References, int ReplayIdentities)> ResourceUsageAsync()
     {
-        await _indexGate.WaitAsync();
-        try
+        using (await AcquireIndexScopeAsync())
         {
             return (_sessions.Count, _groups.Count, 0, 0, 0, 0, 0,
                 _sessions.Values.Sum(session => Volatile.Read(ref session.RequestReferences)), 0);
         }
-        finally { _indexGate.Release(); }
     }
 
     public void Dispose()
     {
         _cleanup?.Dispose();
-        _indexGate.Wait();
-        try
+        using (AcquireIndexScope())
         {
             _disposed = true;
             Sweep();
         }
-        finally { _indexGate.Release(); }
     }
 }

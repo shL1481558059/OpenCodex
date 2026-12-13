@@ -11,8 +11,7 @@ public sealed class ProtocolConversionFacade
         ProtocolKind sourceProtocol,
         IReadOnlyDictionary<string, object?>? compat = null)
     {
-        var graph = ProtocolConverter.ToFacadeCanonicalRequest(payload, sourceProtocol.ToWireValue(), compat);
-        return CanonicalModelMapper.FromRequestGraph(graph, sourceProtocol);
+        return ProtocolConverter.ReadFacadeCanonicalRequest(payload, sourceProtocol.ToWireValue(), compat);
     }
 
     public CanonicalResponse ToCanonicalResponse(
@@ -20,12 +19,16 @@ public sealed class ProtocolConversionFacade
         ProtocolKind sourceProtocol,
         string? originalModel = null)
     {
-        var graph = ProtocolConverter.ToCanonicalResponse(
-            payload,
-            sourceProtocol.ToWireValue(),
-            originalModel,
-            null);
-        return CanonicalModelMapper.FromResponseGraph(graph, sourceProtocol, payload);
+        if (sourceProtocol == ProtocolKind.Chat)
+            return ProtocolConverter.ReadCanonicalChatResponse(
+                payload, originalModel, null, ProtocolJson.ToElement(payload));
+        if (sourceProtocol == ProtocolKind.Messages)
+            return ProtocolConverter.ReadCanonicalMessagesResponse(
+                payload, originalModel, null, ProtocolJson.ToElement(payload));
+        if (sourceProtocol == ProtocolKind.Responses)
+            return ProtocolConverter.ReadCanonicalResponsesResponse(
+                payload, originalModel, ProtocolJson.ToElement(payload));
+        throw new ArgumentOutOfRangeException("protocol");
     }
 
     public Dictionary<string, object?> ConvertRequest(
@@ -44,10 +47,15 @@ public sealed class ProtocolConversionFacade
         IReadOnlyDictionary<string, object?>? compat = null)
     {
         return ProtocolConverter.ConvertFacadeCanonicalRequest(
-            CanonicalModelMapper.ToRequestGraph(request), request.SourceProtocol?.ToWireValue(),
-            targetProtocol.ToWireValue(), upstreamModel, compat);
+            request, targetProtocol, upstreamModel, compat);
     }
 
+    /// <summary>
+    /// 将强类型响应写为目标协议；同协议原始快照保留无损投影，来源冲突按既有规则拒绝。
+    /// </summary>
+    /// <param name="response">唯一 Canonical 响应事实，Raw 仅保留原始上游快照。</param>
+    /// <param name="targetProtocol">客户入口的目标协议。</param>
+    /// <param name="sourceProtocol">显式上游来源，不能与响应自带来源冲突。</param>
     public Dictionary<string, object?> ConvertResponse(
         CanonicalResponse response,
         ProtocolKind targetProtocol,
@@ -62,8 +70,17 @@ public sealed class ProtocolConversionFacade
                 throw new BadRequestException("A raw response requires an explicit source protocol and a JSON object snapshot.");
             if (source == targetProtocol) return CanonicalModelMapper.ToSameProtocolResponseGraph(response, source.Value);
         }
-        if (targetProtocol == ProtocolKind.Responses) CanonicalModelMapper.ValidateResponseStatusForRendering(response);
-        return ProtocolConverter.FromCanonicalResponse(
-            CanonicalModelMapper.ToResponseGraph(response), targetProtocol.ToWireValue());
+        if (targetProtocol == ProtocolKind.Chat)
+            return ProtocolConverter.RenderCanonicalChatResponse(response);
+        if (targetProtocol == ProtocolKind.Messages)
+            return ProtocolConverter.RenderCanonicalMessagesResponse(response);
+        if (targetProtocol == ProtocolKind.Responses)
+        {
+            CanonicalModelMapper.ValidateResponseStatusForRendering(response);
+            return ProtocolConverter.RenderCanonicalResponsesResponse(response);
+        }
+        // 原错误路径先验证字段，再报告枚举错误；不为此构造响应图。
+        _ = CanonicalModelMapper.ReadResponseProjectionFields(response);
+        throw new ArgumentOutOfRangeException("protocol");
     }
 }

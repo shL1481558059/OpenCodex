@@ -7,7 +7,6 @@ const messageMock = vi.hoisted(() => ({
   info: vi.fn(),
   warning: vi.fn(),
 }));
-vi.mock("element-plus/es/components/message/index.mjs", () => ({ ElMessage: messageMock }));
 
 const apiMock = vi.hoisted(() => ({
   createModelInfo: vi.fn(),
@@ -18,7 +17,7 @@ const apiMock = vi.hoisted(() => ({
 }));
 vi.mock("../api/modelCatalog", () => apiMock);
 
-import { useModelCatalogEditor } from "./useModelCatalogEditor";
+import { useModelCatalogEditor, type UseModelCatalogEditorOptions } from "./useModelCatalogEditor";
 import type { ModelInfo, ModelInfoResponsePayload } from "../api/modelCatalog";
 
 const row: ModelInfo = {
@@ -48,7 +47,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function setupEditor() {
+function setupEditor(overrides: Partial<UseModelCatalogEditorOptions> = {}) {
   const refreshModels = vi.fn(async () => {});
   const applyServerModel = vi.fn();
   const openProviderDialog = vi.fn();
@@ -62,6 +61,11 @@ function setupEditor() {
       openProviderDialog,
       refreshModels,
       applyServerModel,
+      onInfo: messageMock.info,
+      onWarning: messageMock.warning,
+      onError: messageMock.error,
+      onSuccess: messageMock.success,
+      ...overrides,
     }),
   );
   if (!editor) throw new Error("composable did not initialize");
@@ -78,6 +82,53 @@ beforeEach(() => {
 });
 
 describe("useModelCatalogEditor 打开与复制", () => {
+  it("供应商加载与加载失败门控各提示一次，不打开草稿", () => {
+    const providersLoading = ref(true);
+    const providersLoadFailed = ref(false);
+    const { editor, scope } = setupEditor({ providersLoading, providersLoadFailed });
+    editor.openModelDialog();
+    expect(messageMock.info).toHaveBeenCalledWith("供应商正在加载，请稍后");
+    providersLoading.value = false;
+    providersLoadFailed.value = true;
+    editor.openModelDialog();
+    expect(messageMock.error).toHaveBeenCalledWith("供应商加载失败，请先刷新");
+    expect(messageMock.info).toHaveBeenCalledOnce();
+    expect(messageMock.error).toHaveBeenCalledOnce();
+    expect(editor.modelDialogVisible.value).toBe(false);
+    scope.stop();
+  });
+
+  it("保存后刷新失败保留已关闭/行回填，只提示错误", async () => {
+    const { editor, scope, refreshModels, applyServerModel } = setupEditor();
+    apiMock.updateModelInfo.mockResolvedValueOnce(savedPayload(row));
+    refreshModels.mockRejectedValueOnce(new Error("refresh failed"));
+    editor.openModelDialog(row);
+    await expect(editor.saveModel()).resolves.toBe(false);
+    expect(editor.modelDialogVisible.value).toBe(false);
+    expect(applyServerModel).toHaveBeenCalledWith(row);
+    expect(messageMock.error).toHaveBeenCalledWith("refresh failed");
+    expect(messageMock.success).not.toHaveBeenCalled();
+    expect(editor.modelSaving.value).toBe(false);
+    scope.stop();
+  });
+
+  it.each(["success", "failure"] as const)("卸载后保存 %s 保持原提示与副作用差异", async outcome => {
+    const { editor, scope, refreshModels, applyServerModel } = setupEditor();
+    const pending = deferred<ModelInfoResponsePayload>();
+    apiMock.updateModelInfo.mockReturnValueOnce(pending.promise);
+    editor.openModelDialog(row);
+    const saving = editor.saveModel();
+    scope.stop();
+    if (outcome === "success") pending.resolve(savedPayload(row));
+    else pending.reject(new Error("disposed failure"));
+    await expect(saving).resolves.toBe(false);
+    expect(refreshModels).not.toHaveBeenCalled();
+    expect(applyServerModel).not.toHaveBeenCalled();
+    expect(messageMock.success).not.toHaveBeenCalled();
+    if (outcome === "failure") expect(messageMock.error).toHaveBeenCalledWith("disposed failure");
+    else expect(messageMock.error).not.toHaveBeenCalled();
+  });
+
   it("新增模型默认选中当前供应商并填充草稿", () => {
     const { editor, openProviderDialog } = setupEditor();
     editor.openModelDialog(null);
@@ -99,6 +150,10 @@ describe("useModelCatalogEditor 打开与复制", () => {
         openProviderDialog,
         refreshModels: vi.fn(async () => {}),
         applyServerModel: vi.fn(),
+        onInfo: messageMock.info,
+        onWarning: messageMock.warning,
+        onError: messageMock.error,
+        onSuccess: messageMock.success,
       }),
     )!;
     editor.openModelDialog(null);

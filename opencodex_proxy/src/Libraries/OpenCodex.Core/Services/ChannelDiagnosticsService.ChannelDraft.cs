@@ -26,6 +26,9 @@ public sealed partial class ChannelDiagnosticsService
         "enabled"
     ];
 
+    /// <summary>
+    /// 从嵌套或平铺草稿读取渠道，复制后沿用既有字段筛选和配置归一化。
+    /// </summary>
     private Dictionary<string, object?> ExtractChannelFromBody(IReadOnlyDictionary<string, object?> body)
     {
         Dictionary<string, object?> channel;
@@ -100,6 +103,9 @@ public sealed partial class ChannelDiagnosticsService
         };
     }
 
+    /// <summary>
+    /// 根据渠道协议组装探活输入，保留原默认文本、输出数量及协议扩展。
+    /// </summary>
     private static Dictionary<string, object?> BuildPayloadFromFlat(
         IReadOnlyDictionary<string, object?> body,
         string channelType)
@@ -184,6 +190,41 @@ public sealed partial class ChannelDiagnosticsService
                     ["x-codex-window-id"] = "test-window"
                 }
             }
+        };
+    }
+    /// <summary>
+    /// 读取探活数量的既有标量形状，未知值采用调用方原默认值。
+    /// </summary>
+    private static int ToInt(object? value, int defaultValue)
+    {
+        return value switch
+        {
+            int intValue => intValue,
+            long longValue when longValue is >= int.MinValue and <= int.MaxValue => (int)longValue,
+            double doubleValue => (int)doubleValue,
+            string text when int.TryParse(text, out var parsed) => parsed,
+            _ => defaultValue
+        };
+    }
+
+    /// <summary>
+    /// 复制渠道草稿及嵌套容器，其他标量沿用原值。
+    /// </summary>
+    private static Dictionary<string, object?> CloneObject(IReadOnlyDictionary<string, object?> source)
+    {
+        return source.ToDictionary(
+            pair => pair.Key,
+            pair => CloneJsonValue(pair.Value),
+            StringComparer.Ordinal);
+    }
+
+    private static object? CloneJsonValue(object? value)
+    {
+        return value switch
+        {
+            IReadOnlyDictionary<string, object?> dictionary => CloneObject(dictionary),
+            IReadOnlyList<object?> list => list.Select(CloneJsonValue).ToList(),
+            _ => value
         };
     }
 }

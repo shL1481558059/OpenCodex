@@ -185,7 +185,7 @@ export function useChannelList(options: UseChannelListOptions = {}) {
   async function toggleChannelEnabled(
     channel: Channel,
     index: number,
-    enabled: boolean
+    enabled: string | number | boolean
   ): Promise<boolean> {
     const key = channelToggleKey(channel, index);
     if (toggleSavingKeys.has(key)) {

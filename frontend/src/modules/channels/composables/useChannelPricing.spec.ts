@@ -58,6 +58,17 @@ async function openEditorWithApi(api: ChannelPricingApi) {
 }
 
 describe("useChannelPricing 编辑弹窗 dirty", () => {
+  it("渠道关系字段初始化缺失，打开编辑后由原工厂填入", async () => {
+    const pricing = useChannelPricing({ api: createApi() });
+    expect(pricing.draft.request_model).toBeUndefined();
+    expect(pricing.draft.upstream_model).toBeUndefined();
+    await pricing.open(channel());
+    pricing.openEditor({ ...row(), upstream_model: "upstream-model" });
+    expect(pricing.draft.request_model).toBe("gpt-4o");
+    expect(pricing.draft.upstream_model).toBe("upstream-model");
+    expect(pricing.editorDirty.value).toBe(false);
+  });
+
   it("打开编辑器时快照与当前一致，不脏", async () => {
     const pricing = await openEditorWithApi(createApi());
 

@@ -19,18 +19,6 @@ public static partial class ProtocolConverter
 
     private const string ReasoningTextCloseTag = "</previous_thinking>";
 
-    private static void AppendReasoningContent(Dictionary<string, object?> message, object? reasoningContent)
-    {
-        var text = StringifyContent(reasoningContent);
-        if (string.IsNullOrEmpty(text))
-        {
-            return;
-        }
-
-        var existing = StringifyContent(GetValue(message, "reasoning_content") ?? string.Empty);
-        message["reasoning_content"] = string.IsNullOrEmpty(existing) ? text : existing + text;
-    }
-
     private static string ResponsesMetadataItemToText(Dictionary<string, object?> item)
     {
         var exported = new Dictionary<string, object?>(StringComparer.Ordinal);

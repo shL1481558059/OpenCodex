@@ -17,7 +17,7 @@ public static partial class SseStreamConverter
     //    多轮历史中 thinking 不可验证；不伪造签名。
     //  - Chat usage 通常仅在末尾出现，message_start.usage.input_tokens 因此保持 0；
     //    output_tokens 在 message_delta 中按上游 usage 报告，避免为回填 usage 而破坏实时流式语义。
-    //  - 工具名直接透传 Chat 的 function.name（与非流式 CanonicalToMessagesResponse 一致），
+    //  - 工具名直接透传 Chat 的 function.name（与非流式 RenderCanonicalMessagesResponse 一致），
     //    arguments 原样作为 input_json_delta 的 partial_json 流出，由下游自行拼装为 JSON。
     public static async IAsyncEnumerable<string> ChatToMessagesEvents(
         IAsyncEnumerable<string> upstreamLines,
@@ -59,6 +59,10 @@ public static partial class SseStreamConverter
         await foreach (var frame in ChatToMessagesFrames(upstreamEvents, model, result, SkipToolNames, SkipMessageStart, cancellationToken)) yield return frame.WireText;
     }
 
+    /// <summary>
+    /// Chat 工具的参数/缓冲由同一类型聚合持有，Messages block 分配与关闭保持目标规则。
+    /// 行/事件兼容入口只解析和序列化此内核，不另维护状态或补齐孤立完成标记。
+    /// </summary>
     internal static async IAsyncEnumerable<SseFrame> ChatToMessagesFrames(
         IAsyncEnumerable<SseEvent> upstreamEvents,
         string? model,
@@ -86,7 +90,6 @@ public static partial class SseStreamConverter
         var toolAggregates = new SortedDictionary<int, ToolCallAggregate>();
         // Chat 允许多个 tool_calls 的 arguments delta 交错出现；Anthropic content block
         // 一旦 stop 后不能再次追加 delta。因此保留原始片段，读取完成后按工具顺序逐块输出。
-        var toolArgumentDeltas = new Dictionary<int, ConverterFragments>();
 
         SseFrame Emit(string eventName, Dictionary<string, object?> payload)
         {
@@ -360,12 +363,7 @@ public static partial class SseStreamConverter
                         if (arguments.Length > 0)
                         {
                             aggregate.AppendArguments(arguments,result.SharedCapture?.BorrowText(function,"arguments"));
-                            if (!toolArgumentDeltas.TryGetValue(index, out var argumentDeltas))
-                            {
-                                argumentDeltas = result.CreateFragments();
-                                toolArgumentDeltas[index] = argumentDeltas;
-                            }
-
+                            var argumentDeltas = aggregate.BufferedArgumentDeltas ??= result.CreateFragments();
                             argumentDeltas.Add(arguments);
                         }
                     }
@@ -419,7 +417,7 @@ public static partial class SseStreamConverter
                     }
                 });
 
-            if (toolArgumentDeltas.TryGetValue(toolIndex, out var argumentDeltas))
+            if (aggregate.BufferedArgumentDeltas is { } argumentDeltas)
             {
                 foreach (var argumentDelta in argumentDeltas)
                 {

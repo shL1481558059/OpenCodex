@@ -118,6 +118,11 @@ describe("createCompatTexts / buildChannelFromDraft 兼容字段", () => {
 });
 
 describe("toChannelDraft / buildChannelTestPayload", () => {
+  it("原默认草稿可直接作为输入，默认值和优先级不变", () => {
+    const source = defaultChannel(7);
+    expect(toChannelDraft(source)).toEqual(source);
+  });
+
   it("服务端渠道转草稿并保底默认值", () => {
     const draft = toChannelDraft({
       id: "c1",

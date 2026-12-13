@@ -140,85 +140,68 @@ public sealed class ProxyLogService : IProxyLogService
         PublishLogWritten(requestLogId, ownerUsername, 0, null);
     }
 
+    /// <summary>
+    /// 完成已有日志并保证接收正文句柄释放；找不到原日志时沿用直接写入流程。
+    /// </summary>
     public async Task CompleteLogAsync(Guid requestLogId, ProxyLogContext context, ProxyRequestMetadata request)
     {
         try
         {
             using var budget = RequestExecutionBudget.Create(_auditSpool, request, null, CancellationToken.None);
-            await CompleteLogAsync(requestLogId, new ProxyRequestLogContext(
-                context.RequestId,
-                context.OwnerUsername,
-                context.ApiKeyId,
-                context.Payload,
-                context.UpstreamRequest,
-                context.UpstreamResponse,
-                context.ResponsePayload,
-                context.ErrorResponse,
-                context.RequestModel,
-                context.UpstreamModel,
-                context.ChannelId,
-                context.ChannelType,
-                context.IsStream,
-                context.TtftMs,
-                context.StatusCode,
-                context.DurationMs,
-                context.Error,
-                context.WebSearchDetails,
-                request.Method,
-                request.Path,
-                request.ClientIp,
-                request.Headers,
-                context.RequestType,
-                context.ParentRequestLogId,
-                context.OcrDetails,
-                request.RawBody)
-            {
-                AggregatedUsage = context.AggregatedUsage,
-                BodyHandles = MergeBodyHandles(context, request)
-            }, budget);
+            await CompleteLogAsync(requestLogId, CreateRequestLogContext(context, request), budget);
         }
         finally { DisposeReceivedBodies(request.LogBodies, context.UpstreamRequestBody); }
     }
 
+    /// <summary>
+    /// 直接写入完成日志，保留原请求元数据和正文句柄，退出时统一释放接收句柄。
+    /// </summary>
     public async Task<Guid> WriteLogAsync(ProxyLogContext context, ProxyRequestMetadata request)
     {
         try
         {
             using var budget = RequestExecutionBudget.Create(_auditSpool, request, null, CancellationToken.None);
-            return await WriteCompletedLogAsync(_settingsProvider.GetSettings(), new ProxyRequestLogContext(
-                context.RequestId,
-                context.OwnerUsername,
-                context.ApiKeyId,
-                context.Payload,
-                context.UpstreamRequest,
-                context.UpstreamResponse,
-                context.ResponsePayload,
-                context.ErrorResponse,
-                context.RequestModel,
-                context.UpstreamModel,
-                context.ChannelId,
-                context.ChannelType,
-                context.IsStream,
-                context.TtftMs,
-                context.StatusCode,
-                context.DurationMs,
-                context.Error,
-                context.WebSearchDetails,
-                request.Method,
-                request.Path,
-                request.ClientIp,
-                request.Headers,
-                context.RequestType,
-                context.ParentRequestLogId,
-                context.OcrDetails,
-                request.RawBody)
-            {
-                AggregatedUsage = context.AggregatedUsage,
-                BodyHandles = MergeBodyHandles(context, request)
-            }, budget);
+            return await WriteCompletedLogAsync(
+                _settingsProvider.GetSettings(), CreateRequestLogContext(context, request), budget);
         }
         finally { DisposeReceivedBodies(request.LogBodies, context.UpstreamRequestBody); }
     }
+
+    /// <summary>
+    /// 合并代理结果与原请求元数据，沿用聚合 usage 及正文句柄选择，不复制载荷。
+    /// </summary>
+    private static ProxyRequestLogContext CreateRequestLogContext(ProxyLogContext context, ProxyRequestMetadata request) =>
+        new(
+            context.RequestId,
+            context.OwnerUsername,
+            context.ApiKeyId,
+            context.Payload,
+            context.UpstreamRequest,
+            context.UpstreamResponse,
+            context.ResponsePayload,
+            context.ErrorResponse,
+            context.RequestModel,
+            context.UpstreamModel,
+            context.ChannelId,
+            context.ChannelType,
+            context.IsStream,
+            context.TtftMs,
+            context.StatusCode,
+            context.DurationMs,
+            context.Error,
+            context.WebSearchDetails,
+            request.Method,
+            request.Path,
+            request.ClientIp,
+            request.Headers,
+            context.RequestType,
+            context.ParentRequestLogId,
+            context.OcrDetails,
+            request.RawBody)
+        {
+            AggregatedUsage = context.AggregatedUsage,
+            BodyHandles = MergeBodyHandles(context, request)
+        };
 
     public async Task<Guid> WriteLogAsync(ProxyRequestLogContext context)
     {
@@ -280,31 +263,7 @@ public sealed class ProxyLogService : IProxyLogService
                 usage.CacheWriteTokens,
                 usage.CacheReadTokens),
             BillingInstant(log.CreatedAt));
-        log.OwnerUserId = ResolveOwnerUserId(ownerUsername);
-        log.ApiKeyId = context.ApiKeyId;
-        log.Model = context.RequestModel ?? log.Model;
-        log.UpstreamModel = context.UpstreamModel;
-        log.UpstreamResponseModel = UpstreamResponseModelReader.Read(context.UpstreamResponse);
-        log.ChannelId = channelId;
-        log.RequestType = context.RequestType;
-        log.ParentRequestLogId = context.ParentRequestLogId;
-        log.IsStream = context.IsStream;
-        log.TtftMs = context.TtftMs;
-        log.DurationMs = context.DurationMs;
-        log.StatusCode = context.StatusCode;
-        log.InputTokens = usage.InputTokens;
-        log.CachedTokens = usage.CachedTokens;
-        log.CacheWriteTokens = usage.CacheWriteTokens;
-        log.CacheReadTokens = usage.CacheReadTokens;
-        log.OutputTokens = usage.OutputTokens;
-        log.Cost = (double)pricing.Cost;
-        log.CostCurrency = pricing.Currency;
-        log.PricingModelInfoId = pricing.ModelInfoId;
-        log.PricingPlanId = pricing.PricingPlanId;
-        log.PricingSnapshotJson = pricing.SnapshotJson;
-        log.PricingPhase = PricingPhases.ForRequestLog(pricing.PhaseSource);
-        log.Error = context.Error;
-        log.LifecycleStatus = DetermineLifecycleStatus(context.StatusCode, context.Error);
+        ApplyCompletedFields(log, context, usage, pricing, ResolveOwnerUserId(ownerUsername), channelId);
         log.CompletedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
         ApplyConversationMetadata(log, context.RequestHeaders, context.Payload);
         // 本方法负责落账与计费相关的全部列,不含 MarkProcessing 写入的
@@ -344,36 +303,7 @@ public sealed class ProxyLogService : IProxyLogService
 
         WriteSnapshotSlots(requestLogId, context, budget);
 
-        if (context.RequestType == ProxyRequestTypes.Main)
-        {
-            var childLogs = _logRepository.Table
-                .Where(item => item.RequestType == ProxyRequestTypes.Ocr
-                    && item.RequestId == context.RequestId
-                    && item.ParentRequestLogId == null)
-                .ToList();
-            if (childLogs.Count > 0)
-            {
-                foreach (var child in childLogs)
-                {
-                    child.ParentRequestLogId = log.Id;
-                    var childOcrJson = _contentStore.Read(child.Id).Get(RequestLogContentSlot.OcrJson);
-                    if (childOcrJson is not null)
-                    {
-                        _contentStore.Write(child.Id, new Dictionary<RequestLogContentSlot, string?>
-                        {
-                            [RequestLogContentSlot.OcrJson] = UpdateOcrJsonParentRequestLogId(childOcrJson, log.Id)
-                        });
-                    }
-                }
-                foreach (var child in childLogs)
-                {
-                    // OCR 子日志认领只负责 ParentRequestLogId 一列。
-                    _logRepository.Update(child, nameof(RequestLog.ParentRequestLogId));
-                }
-            }
-        }
-
-
+        ClaimOcrLogs(log, context.RequestId);
         PublishLogWritten(log.Id, ownerUsername, context.StatusCode, context.Error);
 
         return log.Id;
@@ -402,52 +332,18 @@ public sealed class ProxyLogService : IProxyLogService
                 usage.CacheReadTokens),
            billingInstant);
 
-        var logId = WriteRequestLog(
-            settings,
-            new RequestLogWriteDto(
-                context.RequestId,
-                BillingInstantSeconds(billingInstant),
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0,
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0,
-                DetermineLifecycleStatus(context.StatusCode, context.Error),
-                context.Method,
-                context.Path,
-                context.ClientIp,
-                Array.Empty<byte>(),
-                Array.Empty<byte>(),
-                Array.Empty<byte>(),
-                Array.Empty<byte>(),
-                Array.Empty<byte>(),
-                null,
-                context.RequestModel,
-                context.UpstreamModel,
-                channelId,
-                context.RequestType,
-                context.ParentRequestLogId,
-                context.IsStream,
-                context.TtftMs,
-                context.DurationMs,
-                context.StatusCode,
-                usage.InputTokens,
-                usage.CachedTokens,
-                usage.CacheWriteTokens,
-                usage.CacheReadTokens,
-                usage.OutputTokens,
-                (double)pricing.Cost,
-                pricing.Currency,
-                pricing.ModelInfoId,
-                pricing.PricingPlanId,
-                pricing.SnapshotJson,
-                ownerUserId,
-                context.ApiKeyId,
-                context.Error,
-                null,
-                PricingPhases.ForRequestLog(pricing.PhaseSource),
-                UpstreamResponseModelReader.Read(context.UpstreamResponse)),
-            context.RequestHeaders,
-            context.Payload,
-            context,
-            budget);
+        var log = new RequestLog
+        {
+            RequestId = context.RequestId,
+            CreatedAt = BillingInstantSeconds(billingInstant),
+            ProcessingStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0,
+            CompletedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0,
+            Method = context.Method,
+            Path = context.Path,
+            ClientIp = context.ClientIp
+        };
+        ApplyCompletedFields(log, context, usage, pricing, ownerUserId, channelId);
+        var logId = WriteRequestLog(log, context, budget);
 
         PublishLogWritten(logId, ownerUsername, context.StatusCode, context.Error);
         return logId;
@@ -496,59 +392,71 @@ public sealed class ProxyLogService : IProxyLogService
         };
     }
 
+    /// <summary>
+    /// 写入共同完成字段，不修改请求身份、创建或处理时间；各入口保留生命周期时刻的所有权。
+    /// </summary>
+    private static void ApplyCompletedFields(
+        RequestLog log,
+        ProxyRequestLogContext context,
+        UsageDto usage,
+        ModelPricingCalculationResult pricing,
+        Guid ownerUserId,
+        Guid? channelId)
+    {
+        log.OwnerUserId = ownerUserId;
+        log.ApiKeyId = context.ApiKeyId;
+        log.Model = context.RequestModel ?? log.Model;
+        log.UpstreamModel = context.UpstreamModel;
+        log.UpstreamResponseModel = UpstreamResponseModelReader.Read(context.UpstreamResponse);
+        log.ChannelId = channelId;
+        log.RequestType = context.RequestType;
+        log.ParentRequestLogId = context.ParentRequestLogId;
+        log.IsStream = context.IsStream;
+        log.TtftMs = context.TtftMs;
+        log.DurationMs = context.DurationMs;
+        log.StatusCode = context.StatusCode;
+        log.InputTokens = usage.InputTokens;
+        log.CachedTokens = usage.CachedTokens;
+        log.CacheWriteTokens = usage.CacheWriteTokens;
+        log.CacheReadTokens = usage.CacheReadTokens;
+        log.OutputTokens = usage.OutputTokens;
+        log.Cost = (double)pricing.Cost;
+        log.CostCurrency = pricing.Currency;
+        log.PricingModelInfoId = pricing.ModelInfoId;
+        log.PricingPlanId = pricing.PricingPlanId;
+        log.PricingSnapshotJson = pricing.SnapshotJson;
+        log.PricingPhase = PricingPhases.ForRequestLog(pricing.PhaseSource);
+        log.Error = context.Error;
+        log.LifecycleStatus = DetermineLifecycleStatus(context.StatusCode, context.Error);
+    }
+
+    /// <summary>
+    /// 插入已完成实体并写正文和 OCR 父子关联，事件发布仍由完成入口负责。
+    /// </summary>
     private Guid WriteRequestLog(
-        OpenCodexRuntimeSettings settings,
-        RequestLogWriteDto record,
-        IReadOnlyDictionary<string, string> requestHeaders,
-        IReadOnlyDictionary<string, object?>? requestPayload,
+        RequestLog log,
         ProxyRequestLogContext snapshotContext,
         RequestExecutionBudget budget)
     {
-        var log = new RequestLog
-        {
-            RequestId = record.RequestId,
-            CreatedAt = record.CreatedAt,
-            ProcessingStartedAt = record.ProcessingStartedAt,
-            CompletedAt = record.CompletedAt,
-            Method = record.Method,
-            Path = record.Path,
-            ClientIp = record.ClientIp,
-            Model = record.Model,
-            UpstreamModel = record.UpstreamModel,
-            ChannelId = record.ChannelId,
-            RequestType = record.RequestType,
-            LifecycleStatus = record.LifecycleStatus,
-            ParentRequestLogId = record.ParentRequestLogId,
-            IsStream = record.IsStream,
-            TtftMs = record.TtftMs,
-            DurationMs = record.DurationMs,
-            StatusCode = record.StatusCode,
-            InputTokens = record.InputTokens,
-            CachedTokens = record.CachedTokens,
-            CacheWriteTokens = record.CacheWriteTokens,
-            CacheReadTokens = record.CacheReadTokens,
-            OutputTokens = record.OutputTokens,
-            Cost = record.Cost,
-            CostCurrency = record.CostCurrency,
-            PricingModelInfoId = record.PricingModelInfoId,
-            PricingPlanId = record.PricingPlanId,
-            PricingSnapshotJson = record.PricingSnapshotJson,
-            PricingPhase = record.PricingPhase,
-            UpstreamResponseModel = record.UpstreamResponseModel,
-            OwnerUserId = record.OwnerUserId,
-            ApiKeyId = record.ApiKeyId,
-            Error = record.Error
-        };
-        ApplyConversationMetadata(log, requestHeaders, requestPayload);
+        ApplyConversationMetadata(log, snapshotContext.RequestHeaders, snapshotContext.Payload);
         _logRepository.Insert(log);
 
         WriteSnapshotSlots(log.Id, snapshotContext, budget);
+        ClaimOcrLogs(log, snapshotContext.RequestId);
 
-        if (record.RequestType == ProxyRequestTypes.Main)
+        return log.Id;
+    }
+
+    /// <summary>
+    /// 认领同一请求尚无父日志的 OCR 子日志，正文关联先更新，实体只更新 ParentRequestLogId。
+    /// </summary>
+    private void ClaimOcrLogs(RequestLog log, string requestId)
+    {
+        if (log.RequestType == ProxyRequestTypes.Main)
         {
             var childLogs = _logRepository.Table
                 .Where(item => item.RequestType == ProxyRequestTypes.Ocr
-                    && item.RequestId == record.RequestId
+                    && item.RequestId == requestId
                     && item.ParentRequestLogId == null)
                 .ToList();
             if (childLogs.Count > 0)
@@ -573,7 +481,6 @@ public sealed class ProxyLogService : IProxyLogService
             }
         }
 
-        return log.Id;
     }
 
     /// <summary>

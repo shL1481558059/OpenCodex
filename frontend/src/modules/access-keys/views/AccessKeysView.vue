@@ -190,10 +190,9 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus/es/components/message/index.mjs";
-import { ElMessageBox } from "element-plus/es/components/message-box/index.mjs";
 import { CopyDocument, Delete, Download, Plus, Refresh, Upload } from "@element-plus/icons-vue";
 import { useSessionStore } from "@/modules/auth/stores/session";
-import { useUnsavedChanges } from "@/shared/composables/useUnsavedChanges";
+import { confirmDiscardDraft as confirmDiscardChanges, useUnsavedChanges } from "@/shared/composables/useUnsavedChanges";
 import { useAccessKeys } from "../composables/useAccessKeys";
 
 // 过渡期保留 props 声明（集成阶段由 lead 统一移除）；页面不再读取 api/isSuperadmin。
@@ -227,20 +226,6 @@ const enabledAccessKeyCount = computed(() => summary.value.enabledCount);
 const lastAccessKeyUsedTimestamp = computed(() => summary.value.lastUsedAt);
 
 const accessKeyDialogVisible = ref(false);
-
-/** 弹窗/抽屉共用的「放弃未保存修改」确认；取消返回 false。 */
-async function confirmDiscardChanges() {
-  try {
-    await ElMessageBox.confirm("放弃未保存的修改？", "未保存的修改", {
-      confirmButtonText: "放弃",
-      cancelButtonText: "继续编辑",
-      type: "warning"
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function requestCloseAccessKeyDialog() {
   if (!accessKeyDraftDirty.value) {

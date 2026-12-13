@@ -504,6 +504,245 @@ public sealed class RouteTests : IClassFixture<OpenCodexApiFactory>
         Assert.Equal("Primary", channel.GetProperty("group_name").GetString());
     }
 
+    /// <summary>
+    /// 单渠道更新与批量导入写入相同配置，同时保留已有身份、创建时间、位置及省略的分组。
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ChannelUpdates_PreserveValidatedFieldsAndExistingIdentity(bool import, bool includeGroup)
+    {
+        using var factory = new OpenCodexApiFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = false
+        });
+        var cookie = await LoginAndReadSessionCookie(client, "admin", OpenCodexApiFactory.AdminPassword);
+        var channelId = Guid.NewGuid();
+        using var create = await CreateChannelAsync(client, cookie, new
+        {
+            id = channelId,
+            name = "Mapped",
+            group_name = "Original",
+            type = "chat",
+            baseurl = "https://example.test/v1",
+            apikey = "old-secret",
+            timeout_seconds = 30,
+            retry_count = 0,
+            priority = 2,
+            capacity = 3,
+            enabled = true,
+            models = new[] { new { model = "old-model", upstream_model = "old-upstream" } }
+        });
+        Assert.Equal(HttpStatusCode.OK, create.StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        var connectionString = configuration["OPENCODEX_DB_CONNECTION_STRING"]
+            ?? throw new InvalidOperationException("Missing test DB connection string");
+        using var context = OpenCodex.Data.OpenCodexDbContextFactory.Create("sqlite", connectionString);
+        var original = await context.Channels.SingleAsync(channel => channel.Id == channelId);
+        original.CreatedAt = 100;
+        original.UpdatedAt = 200;
+        original.Position = 6;
+        await context.SaveChangesAsync();
+        var ownerId = original.OwnerUserId;
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["id"] = channelId,
+            ["name"] = "Mapped",
+            ["type"] = "chat",
+            ["baseurl"] = "https://updated.test/v1",
+            ["apikey"] = "new-secret",
+            ["auth_mode"] = "config",
+            ["headers"] = new Dictionary<string, object?> { ["X-Mapped"] = "value" },
+            ["timeout_seconds"] = 45,
+            ["circuit_break_duration_seconds"] = 19,
+            ["retry_count"] = 1,
+            ["priority"] = 5,
+            ["capacity"] = 4,
+            ["compat"] = new Dictionary<string, object?> { ["multi_agent_v2_mode"] = "passthrough" },
+            ["models"] = new[] { new { model = "new-model", upstream_model = "new-upstream" } },
+            ["enabled"] = false
+        };
+        if (includeGroup)
+        {
+            payload["group_name"] = "Updated";
+        }
+        using var update = import
+            ? await SendJsonWithCookie(client, HttpMethod.Post, "/channels/bulk-import", cookie,
+                new { channels = new[] { payload } })
+            : await SendJsonWithCookie(client, HttpMethod.Put, $"/channels/{channelId}", cookie, payload);
+        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+
+        var updated = await context.Channels.AsNoTracking().SingleAsync(channel => channel.Id == channelId);
+        Assert.Equal(channelId, updated.Id);
+        Assert.Equal(ownerId, updated.OwnerUserId);
+        Assert.Equal(100, updated.CreatedAt);
+        Assert.Equal(6, updated.Position);
+        Assert.True(updated.UpdatedAt > 200);
+        Assert.Equal("Mapped", updated.Name);
+        Assert.Equal(includeGroup ? "Updated" : "Original", updated.GroupName);
+        Assert.Equal("chat", updated.Type);
+        Assert.Equal("https://updated.test/v1", updated.BaseUrl);
+        Assert.Equal("new-secret", updated.ApiKey);
+        Assert.Equal("config", updated.AuthMode);
+        Assert.Equal(45, updated.TimeoutSeconds);
+        Assert.Equal(19, updated.CircuitBreakDurationSeconds);
+        Assert.Equal(1, updated.RetryCount);
+        Assert.Equal(5, updated.Priority);
+        Assert.Equal(4, updated.Capacity);
+        Assert.False(updated.Enabled);
+        using var headers = JsonDocument.Parse(updated.HeadersJson);
+        Assert.Equal("value", headers.RootElement.GetProperty("X-Mapped").GetString());
+        using var compat = JsonDocument.Parse(updated.CompatJson);
+        Assert.Equal("passthrough", compat.RootElement.GetProperty("multi_agent_v2_mode").GetString());
+        using var models = JsonDocument.Parse(updated.ModelsJson);
+        var model = Assert.Single(models.RootElement.EnumerateArray());
+        Assert.Equal("new-model", model.GetProperty("model").GetString());
+        Assert.Equal("new-upstream", model.GetProperty("upstream_model").GetString());
+        var mapping = await context.ChannelModelMappings.AsNoTracking()
+            .SingleAsync(item => item.ChannelId == channelId);
+        Assert.Equal("new-model", mapping.RequestModel);
+        Assert.Equal("new-upstream", mapping.UpstreamModel);
+    }
+
+    /// <summary>
+    /// 创建入口各自持有身份和位置，字段缺省与模型归一化不能随映射合并改变。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChannelCreation_PreservesIdentityPositionAndNormalizedDefaults(bool import)
+    {
+        using var factory = new OpenCodexApiFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = false
+        });
+        var cookie = await LoginAndReadSessionCookie(client, "admin", OpenCodexApiFactory.AdminPassword);
+        var seedId = Guid.NewGuid();
+        using var seed = await CreateChannelAsync(client, cookie, new
+        {
+            id = seedId, name = "Seed", type = "chat", baseurl = "https://example.test/v1",
+            apikey = "secret", capacity = 3, models = new[] { new { model = "seed-model" } }
+        });
+        Assert.Equal(HttpStatusCode.OK, seed.StatusCode);
+
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var payloads = ids.Select((id, index) => new
+        {
+            id, name = $"Created {index}", type = "chat", baseurl = "https://example.test/v1",
+            apikey = "secret", timeout_seconds = 45, capacity = 4,
+            models = new[] { new { model = $"model-{index}" } }
+        }).ToArray();
+        if (import)
+        {
+            using var response = await SendJsonWithCookie(client, HttpMethod.Post, "/channels/bulk-import",
+                cookie, new { channels = payloads });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        else
+        {
+            foreach (var payload in payloads)
+            {
+                using var response = await CreateChannelAsync(client, cookie, payload);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+        }
+
+        using var scope = factory.Services.CreateScope();
+        var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        var connectionString = configuration["OPENCODEX_DB_CONNECTION_STRING"]
+            ?? throw new InvalidOperationException("Missing test DB connection string");
+        using var context = OpenCodex.Data.OpenCodexDbContextFactory.Create("sqlite", connectionString);
+        var seeded = await context.Channels.AsNoTracking().SingleAsync(channel => channel.Id == seedId);
+        var channels = await context.Channels.AsNoTracking()
+            .Where(channel => channel.Id != seedId).OrderBy(channel => channel.Name).ToListAsync();
+        Assert.Equal(2, channels.Count);
+        for (var index = 0; index < channels.Count; index++)
+        {
+            var channel = channels[index];
+            if (import)
+            {
+                Assert.NotEqual(ids[index], channel.Id);
+                Assert.NotEqual(Guid.Empty, channel.Id);
+            }
+            else
+            {
+                Assert.Equal(ids[index], channel.Id);
+            }
+            Assert.Equal(seeded.OwnerUserId, channel.OwnerUserId);
+            Assert.Equal(import ? 16 + index : 15, channel.Position);
+            Assert.Equal(import ? index : 0, channel.Priority);
+            Assert.Equal(4, channel.Capacity);
+            Assert.Equal(string.Empty, channel.GroupName);
+            Assert.Equal("config", channel.AuthMode);
+            Assert.Equal("chat", channel.Type);
+            Assert.Equal("https://example.test/v1", channel.BaseUrl);
+            Assert.Equal("secret", channel.ApiKey);
+            Assert.Equal(45, channel.TimeoutSeconds);
+            Assert.Equal(0, channel.CircuitBreakDurationSeconds);
+            Assert.Equal(3, channel.RetryCount);
+            Assert.True(channel.Enabled);
+            Assert.True(channel.CreatedAt > 0);
+            Assert.Equal(channel.CreatedAt, channel.UpdatedAt);
+            using var headers = JsonDocument.Parse(channel.HeadersJson);
+            Assert.Empty(headers.RootElement.EnumerateObject());
+            using var compat = JsonDocument.Parse(channel.CompatJson);
+            Assert.Empty(compat.RootElement.EnumerateObject());
+            var mapping = await context.ChannelModelMappings.AsNoTracking()
+                .SingleAsync(item => item.ChannelId == channel.Id);
+            Assert.Equal($"model-{index}", mapping.RequestModel);
+            Assert.Equal($"model-{index}", mapping.UpstreamModel);
+        }
+    }
+
+    /// <summary>
+    /// 配置校验失败先于任何实体写入，批量中的合法项也不能被提前插入。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChannelCreation_InvalidCapacityDoesNotWriteChannels(bool import)
+    {
+        using var factory = new OpenCodexApiFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = false
+        });
+        var cookie = await LoginAndReadSessionCookie(client, "admin", OpenCodexApiFactory.AdminPassword);
+        var invalid = new
+        {
+            name = "Invalid", type = "chat", baseurl = "https://example.test/v1",
+            apikey = "secret", models = new[] { new { model = "invalid-model" } }
+        };
+        var valid = new
+        {
+            name = "Valid", type = "chat", baseurl = "https://example.test/v1",
+            apikey = "secret", capacity = 3, models = new[] { new { model = "valid-model" } }
+        };
+        using var response = import
+            ? await SendJsonWithCookie(client, HttpMethod.Post, "/channels/bulk-import", cookie,
+                new { channels = new object[] { valid, invalid } })
+            : await CreateChannelAsync(client, cookie, invalid);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        var connectionString = configuration["OPENCODEX_DB_CONNECTION_STRING"]
+            ?? throw new InvalidOperationException("Missing test DB connection string");
+        using var context = OpenCodex.Data.OpenCodexDbContextFactory.Create("sqlite", connectionString);
+        Assert.Empty(await context.Channels.AsNoTracking().ToListAsync());
+        Assert.Empty(await context.ChannelModelMappings.AsNoTracking().ToListAsync());
+    }
+
     [Fact]
     public async Task BatchUpdateChannels_PatchesOnlySelectedChannels()
     {

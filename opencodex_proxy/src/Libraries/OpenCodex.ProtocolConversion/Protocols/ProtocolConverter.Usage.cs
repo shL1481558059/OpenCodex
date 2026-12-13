@@ -1,96 +1,90 @@
+using OpenCodex.ProtocolConversion.Models;
+
 namespace OpenCodex.ProtocolConversion;
 
 public static partial class ProtocolConverter
 {
-    private static Dictionary<string, object?> ResponsesUsageToCanonical(Dictionary<string, object?> usage)
-    {
-        var result = DeepCopy(usage) as Dictionary<string, object?>
-            ?? new Dictionary<string, object?>(StringComparer.Ordinal);
-        result["input_tokens"] = ToInt(GetValue(usage, "input_tokens") ?? GetValue(usage, "prompt_tokens"));
-        result["output_tokens"] = ToInt(GetValue(usage, "output_tokens") ?? GetValue(usage, "completion_tokens"));
-        result["total_tokens"] = ToInt(GetValue(usage, "total_tokens"));
-        result["cached_tokens"] = NestedCachedTokens(usage, "input_tokens_details");
-        return result;
-    }
+    /// <summary>
+    /// 将过渡期图调用点接入强类型 Responses usage 写入，不维护第二套字段规则。
+    /// </summary>
+    private static Dictionary<string, object?> CanonicalUsageToResponses(Dictionary<string, object?> usage) =>
+        CanonicalUsageToResponses(ReadCanonicalUsage(usage));
 
-    private static Dictionary<string, object?> ChatUsageToCanonical(Dictionary<string, object?> usage)
+    /// <summary>
+    /// 按 Responses 协议写入强类型 usage，仅在缓存 token 为正时生成明细。
+    /// </summary>
+    internal static Dictionary<string, object?> CanonicalUsageToResponses(CanonicalUsage usage)
     {
-        var result = DeepCopy(usage) as Dictionary<string, object?>
-            ?? new Dictionary<string, object?>(StringComparer.Ordinal);
-        result["input_tokens"] = ToInt(GetValue(usage, "prompt_tokens") ?? GetValue(usage, "input_tokens"));
-        result["output_tokens"] = ToInt(GetValue(usage, "completion_tokens") ?? GetValue(usage, "output_tokens"));
-        result["total_tokens"] = ToInt(GetValue(usage, "total_tokens"));
-        result["cached_tokens"] = NestedCachedTokens(usage, "prompt_tokens_details", "input_tokens_details");
-        return result;
-    }
-
-    private static Dictionary<string, object?> MessagesUsageToCanonical(Dictionary<string, object?> usage)
-    {
-        var result = DeepCopy(usage) as Dictionary<string, object?>
-            ?? new Dictionary<string, object?>(StringComparer.Ordinal);
-        var inputTokens = ToInt(GetValue(usage, "input_tokens"));
-        var outputTokens = ToInt(GetValue(usage, "output_tokens"));
-        var cachedTokens = ToInt(GetValue(usage, "cache_creation_input_tokens"))
-            + ToInt(GetValue(usage, "cache_read_input_tokens"));
-        result["input_tokens"] = inputTokens;
-        result["output_tokens"] = outputTokens;
-        result["total_tokens"] = inputTokens + outputTokens;
-        result["cached_tokens"] = cachedTokens;
-        return result;
-    }
-
-    private static Dictionary<string, object?> CanonicalUsageToResponses(Dictionary<string, object?> usage)
-    {
-        var inputTokens = ToInt(GetValue(usage, "input_tokens"));
-        var outputTokens = ToInt(GetValue(usage, "output_tokens"));
-        var totalTokens = ToInt(GetValue(usage, "total_tokens"));
         var result = Obj(
-            ("input_tokens", inputTokens),
-            ("output_tokens", outputTokens),
-            ("total_tokens", totalTokens == 0 ? inputTokens + outputTokens : totalTokens));
+            ("input_tokens", usage.InputTokens),
+            ("output_tokens", usage.OutputTokens),
+            ("total_tokens", usage.TotalTokens == 0 ? usage.InputTokens + usage.OutputTokens : usage.TotalTokens));
 
-        var cachedTokens = ToInt(GetValue(usage, "cached_tokens"));
-        if (cachedTokens > 0)
+        if (usage.CachedTokens > 0)
         {
-            result["input_tokens_details"] = Obj(("cached_tokens", cachedTokens));
+            result["input_tokens_details"] = Obj(("cached_tokens", usage.CachedTokens));
         }
 
         return result;
     }
 
-    private static Dictionary<string, object?> CanonicalUsageToChat(Dictionary<string, object?> usage)
-    {
-        var inputTokens = ToInt(GetValue(usage, "input_tokens"));
-        var outputTokens = ToInt(GetValue(usage, "output_tokens"));
-        var totalTokens = ToInt(GetValue(usage, "total_tokens"));
-        var result = Obj(
-            ("prompt_tokens", inputTokens),
-            ("completion_tokens", outputTokens),
-            ("total_tokens", totalTokens == 0 ? inputTokens + outputTokens : totalTokens));
+    /// <summary>
+    /// 将过渡期图调用点接入强类型 Chat usage 写入，不改变原有数字解析。
+    /// </summary>
+    private static Dictionary<string, object?> CanonicalUsageToChat(Dictionary<string, object?> usage) =>
+        CanonicalUsageToChat(ReadCanonicalUsage(usage));
 
-        var cachedTokens = ToInt(GetValue(usage, "cached_tokens"));
-        if (cachedTokens > 0)
+    /// <summary>
+    /// 按 Chat 协议写入强类型 usage，保留总 token 为零时的原有回退。
+    /// </summary>
+    internal static Dictionary<string, object?> CanonicalUsageToChat(CanonicalUsage usage)
+    {
+        var result = Obj(
+            ("prompt_tokens", usage.InputTokens),
+            ("completion_tokens", usage.OutputTokens),
+            ("total_tokens", usage.TotalTokens == 0 ? usage.InputTokens + usage.OutputTokens : usage.TotalTokens));
+
+        if (usage.CachedTokens > 0)
         {
-            result["prompt_tokens_details"] = Obj(("cached_tokens", cachedTokens));
+            result["prompt_tokens_details"] = Obj(("cached_tokens", usage.CachedTokens));
         }
 
         return result;
     }
 
-    private static Dictionary<string, object?> CanonicalUsageToMessages(Dictionary<string, object?> usage)
+    /// <summary>
+    /// 将过渡期图调用点接入强类型 Messages usage 写入，不额外生成总 token 字段。
+    /// </summary>
+    private static Dictionary<string, object?> CanonicalUsageToMessages(Dictionary<string, object?> usage) =>
+        CanonicalUsageToMessages(ReadCanonicalUsage(usage));
+
+    /// <summary>
+    /// 按 Messages 协议写入强类型 usage，维持聚合缓存数写入 read 字段的现有契约。
+    /// </summary>
+    internal static Dictionary<string, object?> CanonicalUsageToMessages(CanonicalUsage usage)
     {
         var result = Obj(
-            ("input_tokens", ToInt(GetValue(usage, "input_tokens"))),
-            ("output_tokens", ToInt(GetValue(usage, "output_tokens"))));
+            ("input_tokens", usage.InputTokens),
+            ("output_tokens", usage.OutputTokens));
 
-        var cachedTokens = ToInt(GetValue(usage, "cached_tokens"));
-        if (cachedTokens > 0)
+        if (usage.CachedTokens > 0)
         {
-            result["cache_read_input_tokens"] = cachedTokens;
+            result["cache_read_input_tokens"] = usage.CachedTokens;
         }
 
         return result;
     }
+
+    /// <summary>
+    /// 只读取旧图出站实际使用的四个计数，不复制无关扩展或改变容错规则。
+    /// </summary>
+    private static CanonicalUsage ReadCanonicalUsage(Dictionary<string, object?> usage) => new()
+    {
+        InputTokens = ToInt(GetValue(usage, "input_tokens")),
+        OutputTokens = ToInt(GetValue(usage, "output_tokens")),
+        TotalTokens = ToInt(GetValue(usage, "total_tokens")),
+        CachedTokens = ToInt(GetValue(usage, "cached_tokens"))
+    };
 
     private static int NestedCachedTokens(Dictionary<string, object?> usage, params string[] detailKeys)
     {

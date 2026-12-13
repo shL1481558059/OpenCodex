@@ -10,6 +10,65 @@ namespace OpenCodex.Api.Tests;
 
 public sealed class NativeClientStateCacheTests
 {
+    /// <summary>
+    /// 发布缓存时 index 已释放，不能因 Redis 等待阻塞同一 store 的会话查询。
+    /// </summary>
+    [Fact]
+    public async Task CachePublishWaitDoesNotHoldTheSessionIndex()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var redis = new RecordingRedisConnectionProvider
+        {
+            OnSet = () => started.TrySetResult(),
+            DelaySetsUntil = release.Task
+        };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var directory = Path.Combine(Path.GetTempPath(), "native-index-publish-" + Guid.NewGuid().ToString("N"));
+        using var store = new NativeClientSessionStore(directory, cache: new NativeClientStateCache(redis));
+        var owner = Guid.NewGuid();
+        var resolving = store.ResolveAsync(owner,
+            new MultiAgentClientIdentity { ThreadId = "root", RootThreadId = "root", AgentName = "/root" },
+            1, deadline.Token);
+        try
+        {
+            await started.Task.WaitAsync(deadline.Token);
+            Assert.False(resolving.IsCompleted);
+            var found = await store.TryGetAsync(owner, "root", deadline.Token).WaitAsync(deadline.Token);
+            Assert.NotNull(found);
+            Assert.Equal("root", found.ThreadId);
+            Assert.Equal(owner, found.Owner);
+            Assert.False(resolving.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await resolving;
+        }
+    }
+
+    /// <summary>
+    /// 发布失败沿用原错误传播，但不能保留 index 锁或撤销已经落盘的会话。
+    /// </summary>
+    [Fact]
+    public async Task CachePublishFailureReleasesIndexAndKeepsTheSavedSession()
+    {
+        var redis = new RecordingRedisConnectionProvider { OnSet = () => throw new IOException("publish failed") };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var directory = Path.Combine(Path.GetTempPath(), "native-index-publish-failure-" + Guid.NewGuid().ToString("N"));
+        using var store = new NativeClientSessionStore(directory, cache: new NativeClientStateCache(redis));
+        var owner = Guid.NewGuid();
+        var failure = await Assert.ThrowsAsync<IOException>(() => store.ResolveAsync(owner,
+            new MultiAgentClientIdentity { ThreadId = "root", RootThreadId = "root", AgentName = "/root" },
+            1, deadline.Token));
+        Assert.Equal("publish failed", failure.Message);
+        redis.OnSet = null;
+        var found = await store.TryGetAsync(owner, "root", deadline.Token).WaitAsync(deadline.Token);
+        Assert.NotNull(found);
+        Assert.Equal("root", found.ThreadId);
+        Assert.Equal(owner, found.Owner);
+    }
+
     [Fact]
     public async Task GroupCacheWritesTwentyFourHoursAndRefreshesOnHit()
     {

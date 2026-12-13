@@ -10,8 +10,7 @@ using D = System.Collections.Generic.Dictionary<string, object?>;
 namespace OpenCodex.Core.Services.MultiAgent;
 
 /// <summary>
-/// Stores Responses continuations independently of the legacy server agent runtime.
-/// Client input owns the conversation; JSON files retain durable identity and response records.
+/// 独立于旧代理运行时保存 Responses 延续；客户端输入持有会话内容，磁盘保留身份与响应记录。
 /// </summary>
 public sealed partial class NativeClientSessionStore
 {
@@ -30,13 +29,16 @@ public sealed partial class NativeClientSessionStore
         InitializeResources(options, timeProvider);
     }
 
+    /// <summary>
+    /// 在 index 内恢复或建立固定身份，排空发布后解锁，再发布缓存并传播原错误。
+    /// </summary>
     public async Task<NativeClientSession> ResolveAsync(Guid owner, MultiAgentClientIdentity identity,
         int maxConcurrentSubagents, CancellationToken ct)
     {
         ValidateIdentity(identity);
         ValidateSize(identity);
         if (maxConcurrentSubagents < 1) throw new BadRequestException("max_concurrent_subagents must be positive.");
-        await _indexGate.WaitAsync(ct);
+        var indexScope = await AcquireIndexScopeAsync(ct);
         NativeClientSession? session = null;
         List<Func<CancellationToken, Task>> publishes = [];
         Exception? error = null;
@@ -103,16 +105,19 @@ public sealed partial class NativeClientSessionStore
         finally
         {
             publishes = TakeCachePublishes();
-            _indexGate.Release();
+            indexScope.Dispose();
         }
         await FlushCachePublishes(publishes, ct);
         if (error is not null) throw error;
         return session!;
     }
 
+    /// <summary>
+    /// 读取同一 owner/thread 的已绑定会话，保留缓存/磁盘恢复和解锁后发布顺序。
+    /// </summary>
     public async Task<NativeClientSession?> TryGetAsync(Guid owner, string threadId, CancellationToken ct)
     {
-        await _indexGate.WaitAsync(ct);
+        var indexScope = await AcquireIndexScopeAsync(ct);
         NativeClientSession? found = null;
         List<Func<CancellationToken, Task>> publishes = [];
         Exception? error = null;
@@ -148,17 +153,19 @@ public sealed partial class NativeClientSessionStore
         finally
         {
             publishes = TakeCachePublishes();
-            _indexGate.Release();
+            indexScope.Dispose();
         }
         await FlushCachePublishes(publishes, ct);
         if (error is not null) throw error;
         return found;
     }
 
+    /// <summary>
+    /// index 内预占引用后释放 index，再等待 session 锁及子模型许可，失败按原顺序解除占用。
+    /// </summary>
     public async Task<NativeClientRequestLease> AcquireRequestAsync(NativeClientSession session, CancellationToken ct)
     {
-        await _indexGate.WaitAsync(ct);
-        try
+        using (await AcquireIndexScopeAsync(ct))
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             Sweep();
@@ -168,7 +175,6 @@ public sealed partial class NativeClientSessionStore
             Interlocked.Increment(ref session.RequestReferences);
             Touch(session);
         }
-        finally { _indexGate.Release(); }
 
         try { await session.Gate.WaitAsync(ct); }
         catch { ReleaseReference(session); throw; }
@@ -199,12 +205,14 @@ public sealed partial class NativeClientSessionStore
                 ? active.CancelAsync() : Task.CompletedTask;
     }
 
+    /// <summary>
+    /// 在 index 范围读取已提交延续或重放，当前客户端字段与输入保持原覆盖优先级。
+    /// </summary>
     public async Task<NativeClientRequest> ProjectRequestAsync(NativeClientSession session, D request,
         string turnId, CancellationToken ct)
     {
         var replayKey = turnId.Length == 0 ? "" : Hash(turnId + "\n" + JsonHash(request));
-        await _indexGate.WaitAsync(ct);
-        try
+        using (await AcquireIndexScopeAsync(ct))
         {
             Sweep();
             EnsureOwned(session);
@@ -247,10 +255,11 @@ public sealed partial class NativeClientSessionStore
             payload.Remove("previous_response_id");
             return new() { Session = session, Payload = payload, ReplayKey = replayKey };
         }
-        finally { _indexGate.Release(); }
     }
 
-    /// <summary>Call before publishing any executable tool completion or terminal success.</summary>
+    /// <summary>
+    /// 发布可执行工具完成或成功终态前提交，index 保护原响应 ID 唯一性与落盘顺序。
+    /// </summary>
     public async Task CommitResponseAsync(NativeClientSession session, NativeClientRequest request,
         D response, CancellationToken ct)
     {
@@ -272,8 +281,7 @@ public sealed partial class NativeClientSessionStore
             Response = response
         };
 
-        await _indexGate.WaitAsync(ct);
-        try
+        using (await AcquireIndexScopeAsync(ct))
         {
             Sweep();
             EnsureOwned(session);
@@ -287,7 +295,6 @@ public sealed partial class NativeClientSessionStore
             await WriteStoredResponse(session, recordName, stored, ct);
             await WriteAtomic(ResponsePath(session, responseId), recordName, ct);
         }
-        finally { _indexGate.Release(); }
 
     }
 
@@ -802,106 +809,6 @@ public sealed partial class NativeClientSessionStore
 
     private bool SessionFileExists(Guid owner, string thread)
         => File.Exists(Path.Combine(_directory, Hash(SessionKey(owner, thread)), "session.json"));
-
-    private string GroupManifestPath(Guid owner, string rootThread)
-        => Path.Combine(_directory, "groups", Hash(SessionKey(owner, rootThread)), "group.json");
-
-    private async Task<GroupManifest?> ReadGroupManifest(Guid owner, string rootThread, CancellationToken ct)
-    {
-        var path = GroupManifestPath(owner, rootThread);
-        if (!File.Exists(path)) return null;
-        try
-        {
-            await using var stream = File.OpenRead(path);
-            var manifest = await JsonSerializer.DeserializeAsync<GroupManifest>(stream, cancellationToken: ct);
-            if (manifest is null || manifest.Version != 1 || manifest.Generation <= 0
-                || manifest.Owner != owner || manifest.RootThreadId != rootThread
-                || manifest.MaxConcurrentSubagents < 1)
-                return null;
-            foreach (var document in manifest.Sessions)
-            {
-                try { ValidateDocument(owner, document.ThreadId, document, manifest.MaxConcurrentSubagents); }
-                catch (Exception exception) when (exception is InvalidDataException or BadRequestException)
-                {
-                    return null;
-                }
-            }
-            return manifest;
-        }
-        catch (JsonException) { return null; }
-        catch (InvalidDataException) { return null; }
-    }
-
-    private async Task WriteGroupManifest(NativeClientGroup group, Guid owner, string rootThread, long generation,
-        IReadOnlyList<NativeClientSession> sessions, CancellationToken ct)
-    {
-        var manifest = new GroupManifest
-        {
-            Version = 1,
-            Generation = generation,
-            Owner = owner,
-            RootThreadId = rootThread,
-            MaxConcurrentSubagents = group.Limit,
-            Sessions = sessions.Select(ToDocument).ToList()
-        };
-        await WriteAtomic(GroupManifestPath(owner, rootThread), manifest, ct);
-    }
-
-    private async Task TryRevertGroupManifest(Guid owner, string rootThread, GroupManifest? previous, CancellationToken ct)
-    {
-        try
-        {
-            var path = GroupManifestPath(owner, rootThread);
-            if (previous is null)
-            {
-                if (File.Exists(path)) File.Delete(path);
-                return;
-            }
-            await WriteAtomic(path, previous, ct);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
-
-    private sealed class GroupManifest
-    {
-        public int Version { get; set; } = 1;
-        public long Generation { get; set; }
-        public Guid Owner { get; set; }
-        public string RootThreadId { get; set; } = "";
-        public int MaxConcurrentSubagents { get; set; }
-        public List<SessionDocument> Sessions { get; set; } = [];
-    }
-
-
-    private static async Task WriteAtomic(string path, object value, CancellationToken ct)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            await using (var stream = new FileStream(temporary, new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.Write,
-                Share = FileShare.None,
-                Options = FileOptions.Asynchronous,
-                BufferSize = 16 * 1024
-            }))
-            {
-                using (var writer = new Utf8JsonWriter(stream))
-                {
-                    ProxyAuditSpool.WriteJson(writer, value, 0);
-                    writer.Flush();
-                }
-                await stream.FlushAsync(ct);
-                stream.Flush(true);
-            }
-
-            File.Move(temporary, path, true);
-        }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
-    }
 
     private async Task WriteStoredResponse(
         NativeClientSession session,

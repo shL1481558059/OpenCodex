@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using OpenCodex.ProtocolConversion.Models;
 using OpenCodex.ProtocolConversion.Streaming;
 
 namespace OpenCodex.ProtocolConversion;
@@ -57,6 +58,10 @@ public static partial class SseStreamConverter
         await foreach (var frame in ResponsesToChatFrames(upstreamEvents, model, result, SkipToolNames, cancellationToken)) yield return frame.WireText;
     }
 
+    /// <summary>
+    /// Responses 工具身份/目标索引复用共同类型状态，Chat delta/恢复与拒绝 MCP 规则独立保留。
+    /// 原生成帧及来源响应快照是唯一输出/日志事实，不另解析成第二转换图。
+    /// </summary>
     internal static async IAsyncEnumerable<SseFrame> ResponsesToChatFrames(
         IAsyncEnumerable<SseEvent> upstreamEvents,
         string? model,
@@ -78,7 +83,7 @@ public static partial class SseStreamConverter
         var annotations = new List<object?>();
         var firstRoleEmitted = false;
         var nextChatToolIndex = 0;
-        var toolStates = new Dictionary<int, ChatToolStreamState>();
+        var toolStates = new Dictionary<int, CanonicalResponsesToolState>();
         var outputByIndex = new SortedDictionary<int, Dictionary<string, object?>>();
         var responseAccumulator = result.SharedCapture?.Accumulator as ResponsesStreamResponseAccumulator ?? new ResponsesStreamResponseAccumulator(
             new StreamCaptureBudget(int.MaxValue, int.MaxValue));
@@ -191,9 +196,9 @@ public static partial class SseStreamConverter
                 }
 
                 var chatIndex = nextChatToolIndex++;
-                toolStates[outputIndex] = new ChatToolStreamState
+                toolStates[outputIndex] = new CanonicalResponsesToolState
                 {
-                    ChatIndex = chatIndex,
+                    TargetIndex = chatIndex,
                     CallId = callId,
                     Name = toolName,
                     CallKind = callKind
@@ -376,7 +381,7 @@ public static partial class SseStreamConverter
                             {
                                 new Dictionary<string, object?>
                                 {
-                                    ["index"] = state.ChatIndex,
+                                    ["index"] = state.TargetIndex,
                                     ["function"] = new Dictionary<string, object?>
                                     {
                                         ["arguments"] = deltaText
@@ -434,7 +439,7 @@ public static partial class SseStreamConverter
                     var normalizedInput = ProtocolConverter.IsApplyPatchPublic(state.Name) && input is string patch
                         ? new Dictionary<string, object?> { ["patch"] = patch }
                         : input;
-                    var argumentsJson = JsonSerializer.Serialize(NormalizeJsonValueForChat(normalizedInput), JsonOptions);
+                    var argumentsJson = JsonSerializer.Serialize(NormalizeJsonValue(normalizedInput), JsonOptions);
                     foreach (var line in EnsureRoleChunk())
                     {
                         yield return line;
@@ -451,7 +456,7 @@ public static partial class SseStreamConverter
                                 {
                                     new Dictionary<string, object?>
                                     {
-                                        ["index"] = state.ChatIndex,
+                                        ["index"] = state.TargetIndex,
                                         ["function"] = new Dictionary<string, object?>
                                         {
                                             ["arguments"] = argumentsJson
@@ -483,7 +488,7 @@ public static partial class SseStreamConverter
                                 {
                                     new Dictionary<string, object?>
                                     {
-                                        ["index"] = state.ChatIndex,
+                                        ["index"] = state.TargetIndex,
                                         ["function"] = new Dictionary<string, object?>
                                         {
                                             ["arguments"] = argumentsJson
@@ -636,9 +641,8 @@ public static partial class SseStreamConverter
             }
         });
 
-        var promptTokens = ToInt(GetValue(usage, "input_tokens"));
-        var completionTokens = ToInt(GetValue(usage, "output_tokens"));
-        if (promptTokens > 0 || completionTokens > 0)
+        var counts = ReadCanonicalStreamTokenCounts(usage, ProtocolKind.Responses);
+        if (counts.InputTokens > 0 || counts.OutputTokens > 0)
         {
             var usageChunk = new Dictionary<string, object?>
             {
@@ -647,12 +651,7 @@ public static partial class SseStreamConverter
                 ["created"] = createdAt,
                 ["model"] = responseModel,
                 ["choices"] = new List<object?>(),
-                ["usage"] = new Dictionary<string, object?>
-                {
-                    ["prompt_tokens"] = promptTokens,
-                    ["completion_tokens"] = completionTokens,
-                    ["total_tokens"] = promptTokens + completionTokens
-                }
+                ["usage"] = ProtocolConverter.CanonicalUsageToChat(counts)
             };
             yield return SseFrame.FromOwnedJson(usageChunk);
         }
@@ -695,26 +694,6 @@ public static partial class SseStreamConverter
             ["response"] = response
         }));
         return responseAccumulator.BuildResponse()!;
-    }
-
-    private static object? NormalizeJsonValueForChat(object? value)
-    {
-        if (value is Dictionary<string, object?> dict)
-        {
-            var result = new Dictionary<string, object?>(StringComparer.Ordinal);
-            foreach (var (key, val) in dict)
-            {
-                result[key] = NormalizeJsonValueForChat(val);
-            }
-            return result;
-        }
-
-        if (value is List<object?> list)
-        {
-            return list.Select(NormalizeJsonValueForChat).ToList();
-        }
-
-        return value;
     }
 
     private static string MissingSuffix(string emitted, string complete)
@@ -820,7 +799,7 @@ public static partial class SseStreamConverter
 
             argumentsJson = value is string text && LooksLikeJson(text)
                 ? text
-                : JsonSerializer.Serialize(NormalizeJsonValueForChat(value), JsonOptions);
+                : JsonSerializer.Serialize(NormalizeJsonValue(value), JsonOptions);
             return true;
         }
 
@@ -839,13 +818,4 @@ public static partial class SseStreamConverter
             return false;
         }
     }
-}
-
-internal sealed class ChatToolStreamState
-{
-    public int ChatIndex { get; set; }
-    public string CallId { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    public ResponsesToolCallKind CallKind { get; set; } = ResponsesToolCallKind.Function;
-    public bool ArgumentsDeltaEmitted { get; set; }
 }

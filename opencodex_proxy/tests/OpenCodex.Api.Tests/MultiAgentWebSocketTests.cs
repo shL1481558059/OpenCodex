@@ -184,6 +184,63 @@ public sealed class MultiAgentWebSocketTests
         Assert.Single(test.FakeEndpoint.Calls);
     }
 
+    /// <summary>
+    /// 非法中断命令不改变活动响应，连接随后仍可接受有效中断并释放模型。
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RejectedInterruptKeepsConnectionAndActiveResponse(bool invalidMode)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var test = new MultiAgentApiTestContext(async ctx =>
+        {
+            started.TrySetResult();
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, ctx.CancellationToken); }
+            catch (OperationCanceledException) { cancelled.TrySetResult(); throw; }
+            throw new InvalidOperationException("An interrupted model cannot complete.");
+        });
+        var socket = test.Socket();
+        var operation = test.Service.ResponsesWebSocket();
+        try
+        {
+            socket.ClientSend(Create());
+            var created = (D)(await socket.Until("response.created", test.Lifetime.Token))["response"]!;
+            var responseId = (string)created["id"]!;
+            await started.Task.WaitAsync(test.Lifetime.Token);
+            socket.ClientSend(new D
+            {
+                ["type"] = "response.interrupt",
+                ["response_id"] = invalidMode ? responseId : "unknown-response",
+                ["mode"] = invalidMode ? "invalid-mode" : "discard_partial_items"
+            });
+            var rejected = await socket.Until("response.interrupt.failed", test.Lifetime.Token);
+            Assert.Equal(invalidMode ? "invalid_request" : "response_not_found", ((D)rejected["error"]!)["code"]);
+            Assert.Equal(System.Net.WebSockets.WebSocketState.Open, socket.State);
+            Assert.False(cancelled.Task.IsCompleted);
+            Assert.False(operation.IsCompleted);
+            socket.ClientSend(new D
+            {
+                ["type"] = "response.interrupt", ["response_id"] = responseId, ["mode"] = "discard_partial_items"
+            });
+            var accepted = await socket.Until("response.interrupt.accepted", test.Lifetime.Token);
+            Assert.Equal(responseId, accepted["response_id"]);
+            await cancelled.Task.WaitAsync(test.Lifetime.Token);
+            var incomplete = (D)(await socket.Until("response.incomplete", test.Lifetime.Token))["response"]!;
+            Assert.Equal(responseId, incomplete["id"]);
+            Assert.Equal("interrupted", ((D)incomplete["incomplete_details"]!)["reason"]);
+        }
+        finally
+        {
+            socket.ClientClose();
+            await operation;
+        }
+        Assert.Single(test.FakeEndpoint.Calls);
+        Assert.DoesNotContain(socket.Sent, item => Type(item) is "response.completed" or "response.failed");
+        Assert.Single(socket.Sent, item => Type(item) == "response.incomplete");
+    }
+
     [Fact]
     public async Task InterruptCancelsServerAgentResponseAndAllowsNextCreate()
     {

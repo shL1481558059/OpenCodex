@@ -102,6 +102,19 @@ describe("useChannelList.loadChannels", () => {
 });
 
 describe("useChannelList.toggleChannelEnabled", () => {
+  it.each([true, false, "true", 1])("开关值 %s 继续只把严格 true 视为启用", async value => {
+    const enabled = value === true;
+    const api = createApi({
+      listChannels: vi.fn(async () => ({ channels: [channel("c1", { enabled: false })] })),
+      getChannel: vi.fn(async id => channel(id, { enabled })),
+    });
+    const list = useChannelList({ api });
+    await list.loadChannels();
+    expect(await list.toggleChannelEnabled(list.channels.value[0], 0, value)).toBe(enabled);
+    expect(api.updateChannel).toHaveBeenCalledWith("c1", expect.objectContaining({ enabled }));
+    expect(list.channels.value[0].enabled).toBe(enabled);
+  });
+
   it("乐观移动后写回服务端并单条刷新", async () => {
     const api = createApi({
       listChannels: vi.fn(async () => ({

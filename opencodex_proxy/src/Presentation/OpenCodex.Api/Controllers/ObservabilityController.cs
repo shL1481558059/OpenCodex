@@ -7,6 +7,28 @@ namespace OpenCodex.Api.Controllers;
 
 public sealed class ObservabilityController : AuthenticatedApiControllerBase
 {
+    // 统计端点不接受日志时间范围及父日志导航字段，保留原端点的字段边界。
+    private const string StatsFilterFields =
+        nameof(LogFilterCriteria.RequestId) + "," +
+        nameof(LogFilterCriteria.Model) + "," +
+        nameof(LogFilterCriteria.UpstreamModel) + "," +
+        nameof(LogFilterCriteria.ChannelId) + "," +
+        nameof(LogFilterCriteria.OwnerUsername) + "," +
+        nameof(LogFilterCriteria.ApiKeyId) + "," +
+        nameof(LogFilterCriteria.Path) + "," +
+        nameof(LogFilterCriteria.RequestType) + "," +
+        nameof(LogFilterCriteria.StatusCode) + "," +
+        nameof(LogFilterCriteria.IsStream) + "," +
+        nameof(LogFilterCriteria.ClientIp) + "," +
+        nameof(LogFilterCriteria.Error) + "," +
+        nameof(LogFilterCriteria.RequestStatus) + "," +
+        nameof(LogFilterCriteria.ConversationKey) + "," +
+        nameof(LogFilterCriteria.ConversationTurnId) + "," +
+        nameof(LogFilterCriteria.ConversationWindowId) + "," +
+        nameof(LogFilterCriteria.PreviousResponseId);
+    private const string OptionFilterFields = StatsFilterFields + "," +
+        nameof(LogFilterCriteria.CreatedFrom) + "," + nameof(LogFilterCriteria.CreatedTo);
+
     private readonly IObservabilityQueryService _observability;
 
     public ObservabilityController(
@@ -17,28 +39,12 @@ public sealed class ObservabilityController : AuthenticatedApiControllerBase
         _observability = observability;
     }
 
+    /// <summary>
+    /// 查询当前用户可见日志，页码和筛选值沿用字符串契约。
+    /// </summary>
     [HttpGet("/logs")]
     public IActionResult Logs(
-        string? request_id,
-        string? model,
-        string? upstream_model,
-        string? channel_id,
-        string? owner_username,
-        string? api_key_id,
-        string? path,
-        string? request_type,
-        string? status_code,
-        string? is_stream,
-        string? client_ip,
-        string? error,
-        string? request_status,
-        string? created_from,
-        string? created_to,
-        string? conversation_key = null,
-        string? conversation_turn_id = null,
-        string? conversation_window_id = null,
-        string? previous_response_id = null,
-        string? parent_request_log_id = null,
+        [FromQuery(Name = "")] LogFilterCriteria filters,
         string page = "1",
         string page_size = "50")
     {
@@ -46,81 +52,23 @@ public sealed class ObservabilityController : AuthenticatedApiControllerBase
         return Api(_observability.ReadLogsPage(
             page,
             page_size,
-            new LogFilterCriteria
-            {
-                RequestId = request_id,
-                Model = model,
-                UpstreamModel = upstream_model,
-                ChannelId = channel_id,
-                OwnerUsername = owner_username,
-                ApiKeyId = api_key_id,
-                Path = path,
-                RequestType = request_type,
-                StatusCode = status_code,
-                IsStream = is_stream,
-                ClientIp = client_ip,
-                Error = error,
-                RequestStatus = request_status,
-                CreatedFrom = created_from,
-                CreatedTo = created_to,
-                ConversationKey = conversation_key,
-                ConversationTurnId = conversation_turn_id,
-                ConversationWindowId = conversation_window_id,
-                PreviousResponseId = previous_response_id,
-                ParentRequestLogId = parent_request_log_id
-            }));
+            filters));
     }
 
+    /// <summary>
+    /// 查询筛选候选项，当前字段的排除由既有查询服务负责。
+    /// </summary>
     [HttpGet("/log-filter-options")]
     public IActionResult LogFilterOptions(
+        [FromQuery(Name = ""), Bind(OptionFilterFields)] LogFilterCriteria filters,
         string field = "",
-        string q = "",
-        string? request_id = null,
-        string? model = null,
-        string? upstream_model = null,
-        string? channel_id = null,
-        string? owner_username = null,
-        string? api_key_id = null,
-        string? path = null,
-        string? request_type = null,
-        string? status_code = null,
-        string? is_stream = null,
-        string? client_ip = null,
-        string? error = null,
-        string? request_status = null,
-        string? created_from = null,
-        string? created_to = null,
-        string? conversation_key = null,
-        string? conversation_turn_id = null,
-        string? conversation_window_id = null,
-        string? previous_response_id = null)
+        string q = "")
     {
         RequireUser();
         return Api(_observability.ReadLogFilterOption(
             field,
             q,
-            new LogFilterCriteria
-            {
-                RequestId = request_id,
-                Model = model,
-                UpstreamModel = upstream_model,
-                ChannelId = channel_id,
-                OwnerUsername = owner_username,
-                ApiKeyId = api_key_id,
-                Path = path,
-                RequestType = request_type,
-                StatusCode = status_code,
-                IsStream = is_stream,
-                ClientIp = client_ip,
-                Error = error,
-                RequestStatus = request_status,
-                CreatedFrom = created_from,
-                CreatedTo = created_to,
-                ConversationKey = conversation_key,
-                ConversationTurnId = conversation_turn_id,
-                ConversationWindowId = conversation_window_id,
-                PreviousResponseId = previous_response_id
-            }));
+            filters));
     }
 
     [HttpGet("/logs/{logId:guid}")]
@@ -137,257 +85,93 @@ public sealed class ObservabilityController : AuthenticatedApiControllerBase
         return Api(_observability.ClearLogs());
     }
 
+    /// <summary>
+    /// 查询当前用户统计，时间范围和日志筛选字段分别绑定。
+    /// </summary>
     [HttpGet("/stats")]
     public IActionResult Stats(
+        [FromQuery(Name = ""), Bind(StatsFilterFields)] LogFilterCriteria filters,
         string range = "1h",
         string? start = null,
-        string? end = null,
-        string? request_id = null,
-        string? model = null,
-        string? upstream_model = null,
-        string? channel_id = null,
-        string? owner_username = null,
-        string? api_key_id = null,
-        string? path = null,
-        string? request_type = null,
-        string? status_code = null,
-        string? is_stream = null,
-        string? client_ip = null,
-        string? error = null,
-        string? request_status = null,
-        string? conversation_key = null,
-        string? conversation_turn_id = null,
-        string? conversation_window_id = null,
-        string? previous_response_id = null)
+        string? end = null)
     {
         RequireUser();
         return Api(_observability.ReadStats(
             range,
             start,
             end,
-            new LogFilterCriteria
-            {
-                RequestId = request_id,
-                Model = model,
-                UpstreamModel = upstream_model,
-                ChannelId = channel_id,
-                OwnerUsername = owner_username,
-                ApiKeyId = api_key_id,
-                Path = path,
-                RequestType = request_type,
-                StatusCode = status_code,
-                IsStream = is_stream,
-                ClientIp = client_ip,
-                Error = error,
-                RequestStatus = request_status,
-                ConversationKey = conversation_key,
-                ConversationTurnId = conversation_turn_id,
-                ConversationWindowId = conversation_window_id,
-                PreviousResponseId = previous_response_id
-            }));
+            filters));
     }
-
-
-
-
+    /// <summary>
+    /// 查询汇总统计，不接入日志时间和父日志导航字段。
+    /// </summary>
     [HttpGet("/stats/summary")]
     public IActionResult StatsSummary(
+        [FromQuery(Name = ""), Bind(StatsFilterFields)] LogFilterCriteria filters,
         string range = "1h",
         string? start = null,
-        string? end = null,
-        string? request_id = null,
-        string? model = null,
-        string? upstream_model = null,
-        string? channel_id = null,
-        string? owner_username = null,
-        string? api_key_id = null,
-        string? path = null,
-        string? request_type = null,
-        string? status_code = null,
-        string? is_stream = null,
-        string? client_ip = null,
-        string? error = null,
-        string? request_status = null,
-        string? conversation_key = null,
-        string? conversation_turn_id = null,
-        string? conversation_window_id = null,
-        string? previous_response_id = null)
+        string? end = null)
     {
         RequireUser();
         return Api(_observability.ReadStatsSummary(
             range,
             start,
             end,
-            new LogFilterCriteria
-            {
-                RequestId = request_id,
-                Model = model,
-                UpstreamModel = upstream_model,
-                ChannelId = channel_id,
-                OwnerUsername = owner_username,
-                ApiKeyId = api_key_id,
-                Path = path,
-                RequestType = request_type,
-                StatusCode = status_code,
-                IsStream = is_stream,
-                ClientIp = client_ip,
-                Error = error,
-                RequestStatus = request_status,
-                ConversationKey = conversation_key,
-                ConversationTurnId = conversation_turn_id,
-                ConversationWindowId = conversation_window_id,
-                PreviousResponseId = previous_response_id
-            }));
+            filters));
     }
 
+    /// <summary>
+    /// 查询时间序列，保留统计时间范围和筛选边界。
+    /// </summary>
     [HttpGet("/stats/timeseries")]
     public IActionResult StatsTimeseries(
+        [FromQuery(Name = ""), Bind(StatsFilterFields)] LogFilterCriteria filters,
         string range = "1h",
         string? start = null,
-        string? end = null,
-        string? request_id = null,
-        string? model = null,
-        string? upstream_model = null,
-        string? channel_id = null,
-        string? owner_username = null,
-        string? api_key_id = null,
-        string? path = null,
-        string? request_type = null,
-        string? status_code = null,
-        string? is_stream = null,
-        string? client_ip = null,
-        string? error = null,
-        string? request_status = null,
-        string? conversation_key = null,
-        string? conversation_turn_id = null,
-        string? conversation_window_id = null,
-        string? previous_response_id = null)
+        string? end = null)
     {
         RequireUser();
         return Api(_observability.ReadStatsTimeseries(
             range,
             start,
             end,
-            new LogFilterCriteria
-            {
-                RequestId = request_id,
-                Model = model,
-                UpstreamModel = upstream_model,
-                ChannelId = channel_id,
-                OwnerUsername = owner_username,
-                ApiKeyId = api_key_id,
-                Path = path,
-                RequestType = request_type,
-                StatusCode = status_code,
-                IsStream = is_stream,
-                ClientIp = client_ip,
-                Error = error,
-                RequestStatus = request_status,
-                ConversationKey = conversation_key,
-                ConversationTurnId = conversation_turn_id,
-                ConversationWindowId = conversation_window_id,
-                PreviousResponseId = previous_response_id
-            }));
+            filters));
     }
 
+    /// <summary>
+    /// 查询模型分布，沿用统计端点的字段范围。
+    /// </summary>
     [HttpGet("/stats/model-distribution")]
     public IActionResult StatsModelDistribution(
+        [FromQuery(Name = ""), Bind(StatsFilterFields)] LogFilterCriteria filters,
         string range = "1h",
         string? start = null,
-        string? end = null,
-        string? request_id = null,
-        string? model = null,
-        string? upstream_model = null,
-        string? channel_id = null,
-        string? owner_username = null,
-        string? api_key_id = null,
-        string? path = null,
-        string? request_type = null,
-        string? status_code = null,
-        string? is_stream = null,
-        string? client_ip = null,
-        string? error = null,
-        string? request_status = null,
-        string? conversation_key = null,
-        string? conversation_turn_id = null,
-        string? conversation_window_id = null,
-        string? previous_response_id = null)
+        string? end = null)
     {
         RequireUser();
         return Api(_observability.ReadStatsModelDistribution(
             range,
             start,
             end,
-            new LogFilterCriteria
-            {
-                RequestId = request_id,
-                Model = model,
-                UpstreamModel = upstream_model,
-                ChannelId = channel_id,
-                OwnerUsername = owner_username,
-                ApiKeyId = api_key_id,
-                Path = path,
-                RequestType = request_type,
-                StatusCode = status_code,
-                IsStream = is_stream,
-                ClientIp = client_ip,
-                Error = error,
-                RequestStatus = request_status,
-                ConversationKey = conversation_key,
-                ConversationTurnId = conversation_turn_id,
-                ConversationWindowId = conversation_window_id,
-                PreviousResponseId = previous_response_id
-            }));
+            filters));
     }
 
+    /// <summary>
+    /// 查询错误分布，沿用统计端点的字段范围。
+    /// </summary>
     [HttpGet("/stats/error-distribution")]
     public IActionResult StatsErrorDistribution(
+        [FromQuery(Name = ""), Bind(StatsFilterFields)] LogFilterCriteria filters,
         string range = "1h",
         string? start = null,
-        string? end = null,
-        string? request_id = null,
-        string? model = null,
-        string? upstream_model = null,
-        string? channel_id = null,
-        string? owner_username = null,
-        string? api_key_id = null,
-        string? path = null,
-        string? request_type = null,
-        string? status_code = null,
-        string? is_stream = null,
-        string? client_ip = null,
-        string? error = null,
-        string? request_status = null,
-        string? conversation_key = null,
-        string? conversation_turn_id = null,
-        string? conversation_window_id = null,
-        string? previous_response_id = null)
+        string? end = null)
     {
         RequireUser();
         return Api(_observability.ReadStatsErrorDistribution(
             range,
             start,
             end,
-            new LogFilterCriteria
-            {
-                RequestId = request_id,
-                Model = model,
-                UpstreamModel = upstream_model,
-                ChannelId = channel_id,
-                OwnerUsername = owner_username,
-                ApiKeyId = api_key_id,
-                Path = path,
-                RequestType = request_type,
-                StatusCode = status_code,
-                IsStream = is_stream,
-                ClientIp = client_ip,
-                Error = error,
-                RequestStatus = request_status,
-                ConversationKey = conversation_key,
-                ConversationTurnId = conversation_turn_id,
-                ConversationWindowId = conversation_window_id,
-                PreviousResponseId = previous_response_id
-            }));
+            filters));
     }
 
     [HttpGet("/monitor/active-channels")]

@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using OpenCodex.ProtocolConversion.Errors;
 using OpenCodex.ProtocolConversion.Streaming;
 
 namespace OpenCodex.ProtocolConversion;
@@ -231,15 +232,38 @@ public static partial class ProtocolConverter
 
             ValidateRequestSemanticCompatibility(converted, sourceProtocol, targetProtocol);
             var canonicalTools = sourceProtocol == Responses && targetProtocol is Chat or Messages
-                ? ResponsesRequestToolsToCanonical(converted, compat)
+                ? ReadCanonicalResponsesRequestTools(converted, compat)
                 : null;
-            var toolWireNamePlan = canonicalTools is null ? null : BuildResponsesToolWireNamePlan(canonicalTools);
-            var canonical = ToCanonicalRequest(converted, sourceProtocol, compat, toolWireNamePlan, canonicalTools);
-            var result = FromCanonicalRequest(canonical, targetProtocol, toolWireNamePlan);
+            var toolWireNamePlan = canonicalTools is null ? null
+                : BuildResponsesToolWireNamePlan(canonicalTools);
+            Dictionary<string, object?> result;
+            if (targetProtocol is Chat or Responses or Messages)
+            {
+                var request = ReadCanonicalRequest(converted, sourceProtocol, compat, toolWireNamePlan, canonicalTools);
+                result = targetProtocol switch
+                {
+                    Chat => RenderCanonicalChatRequest(request, toolWireNamePlan, preserveExtensions: false),
+                    Responses => RenderCanonicalResponsesRequest(request, preserveExtensions: false),
+                    _ => RenderCanonicalMessagesRequest(request, toolWireNamePlan, preserveExtensions: false)
+                };
+            }
+            else
+            {
+                // 仍先读取来源再报告目标错误，不为错误路径维护第二套请求图。
+                _ = ReadCanonicalRequest(converted, sourceProtocol, compat, toolWireNamePlan, canonicalTools);
+                throw new BadRequestException($"unsupported target protocol: {targetProtocol}");
+            }
             SanitizeRequestToolChoiceConsistency(result);
             return new RequestConversionResult(result, toolWireNamePlan?.Mappings);
        }
 
+    /// <summary>将上游响应写为客户入口协议，公开路径隔离调用方输入并恢复客户模型。</summary>
+    /// <param name="payload">调用方持有的上游响应，通用入口深复制后转换。</param>
+    /// <param name="sourceProtocol">客户原请求协议，也是响应出站协议；公开名称沿请求方向保留。</param>
+    /// <param name="targetProtocol">上游协议，也是响应读取协议；不得按响应流向交换实参。</param>
+    /// <param name="originalModel">客户原请求模型名；恢复语义沿原转换核心。</param>
+    /// <param name="textFormat">客户原结构化输出约束。</param>
+    /// <param name="toolCallMappings">客户请求中的原工具身份映射。</param>
     public static Dictionary<string, object?> ConvertResponse(
         Dictionary<string, object?> payload,
         string sourceProtocol,
@@ -253,6 +277,7 @@ public static partial class ProtocolConverter
             originalModel, textFormat, toolCallMappings);
     }
 
+    /// <summary>仅借用本次尝试独占响应，浅根保护输入模型；公开入口继续深复制隔离。</summary>
     internal static Dictionary<string, object?> ConvertOwnedResponse(
         Dictionary<string, object?> payload,
         string sourceProtocol,
@@ -285,8 +310,16 @@ public static partial class ProtocolConverter
             return converted;
         }
 
-        var canonical = ToCanonicalResponse(converted, targetProtocol, originalModel, toolCallMappings);
-        var result = FromCanonicalResponse(canonical, sourceProtocol);
+        var result = targetProtocol switch
+        {
+            Chat => FromCanonicalResponse(
+                ReadCanonicalChatResponse(converted, originalModel, toolCallMappings), sourceProtocol),
+            Messages => FromCanonicalResponse(
+                ReadCanonicalMessagesResponse(converted, originalModel, toolCallMappings), sourceProtocol),
+            Responses => FromCanonicalResponse(
+                ReadCanonicalResponsesResponse(converted, originalModel), sourceProtocol),
+            _ => throw new BadRequestException($"unsupported upstream protocol: {targetProtocol}")
+        };
 
         if (textFormat is { Type: "json_schema" } && sourceProtocol == Responses)
         {

@@ -1,14 +1,19 @@
+using OpenCodex.ProtocolConversion.Models;
+
 namespace OpenCodex.ProtocolConversion;
 
 public static partial class ProtocolConverter
 {
-    private static List<object?> ResponsesInputItemToMessages(
+    /// <summary>
+    /// 读取单个 Responses 输入项，直接生成类型历史；字段存在性与原始调用值由工厂保留。
+    /// </summary>
+    internal static IList<CanonicalMessage> ReadCanonicalResponsesInputItem(
         object? item,
         ToolWireNamePlan? toolWireNamePlan)
     {
         if (item is string text)
         {
-            return [Obj(("role", "user"), ("content", text))];
+            return [CreateCanonicalHistoryMessage("user", text)];
         }
 
         if (!TryAsObject(item, out var inputItem))
@@ -25,32 +30,18 @@ public static partial class ProtocolConverter
         if (itemType == "mcp_call")
         {
             var callId = GetValue(inputItem, "call_id") ?? GetValue(inputItem, "id") ?? NewId("mcp");
-            var messages = new List<object?>
+            var messages = new List<CanonicalMessage>
             {
-                Obj(
-                    ("role", "assistant"),
-                    ("content", string.Empty),
-                    ("tool_calls", new List<object?>
-                    {
-                        Obj(
-                            ("id", callId),
-                            ("type", "function"),
-                            ("native_type", "mcp"),
-                            ("server_name", GetValue(inputItem, "server_label")),
-                            ("function", Obj(
-                                ("name", GetValue(inputItem, "name") ?? string.Empty),
-                                ("arguments", GetValue(inputItem, "arguments") ?? "{}"))))
-                    }))
+                CreateCanonicalHistoryMessage("assistant", string.Empty,
+                    [CreateCanonicalHistoryCall(callId, GetValue(inputItem, "name") ?? string.Empty,
+                        GetValue(inputItem, "arguments") ?? "{}", "mcp", GetValue(inputItem, "server_label"))])
             };
 
             if (HasNonNullValue(inputItem, "output") || HasNonNullValue(inputItem, "error"))
             {
-                messages.Add(Obj(
-                    ("role", "tool"),
-                    ("tool_call_id", callId),
-                    ("content", StringifyContent(GetValue(inputItem, "output") ?? GetValue(inputItem, "error") ?? string.Empty)),
-                    ("is_error", HasNonNullValue(inputItem, "error")),
-                    ("native_type", "mcp")));
+                messages.Add(CreateCanonicalHistoryMessage("tool",
+                    StringifyContent(GetValue(inputItem, "output") ?? GetValue(inputItem, "error") ?? string.Empty),
+                    resultId: callId, nativeType: "mcp", error: HasNonNullValue(inputItem, "error")));
             }
 
             return messages;
@@ -78,28 +69,13 @@ public static partial class ProtocolConverter
                     ? NamespaceNameToChat(name)
                     : $"{namespaceName}{NamespaceSeparator}{name}");
             var arguments = ResponsesToolCallArguments(inputItem);
-            arguments = EnrichMcpToolCallArguments(wireNameEntry, arguments);
-            var argumentName = wireNameEntry?.ResponsesName ?? name;
-            arguments = NormalizeApplyPatchArguments(itemType ?? string.Empty, argumentName, arguments);
-            if (itemType == "custom_tool_call" && !IsApplyPatchPublic(argumentName))
-            {
-                // Responses custom input is source text, even when the text itself is JSON.
-                arguments = Obj(("input", arguments));
-            }
+            var argumentText = PrepareCanonicalInvocationArguments(itemType ?? string.Empty, name, arguments, wireNameEntry);
             return
             [
-                Obj(
-                    ("role", "assistant"),
-                    ("content", string.Empty),
-                    ("tool_calls", new List<object?>
-                    {
-                        Obj(
-                            ("id", GetValue(inputItem, "call_id") ?? GetValue(inputItem, "id") ?? NewId("call")),
-                            ("type", "function"),
-                            ("function", Obj(
-                                ("name", outboundName),
-                                ("arguments", JsonDumps(arguments)))))
-                    }))
+                CreateCanonicalHistoryMessage("assistant", string.Empty,
+                    [CreateCanonicalHistoryCall(
+                        GetValue(inputItem, "call_id") ?? GetValue(inputItem, "id") ?? NewId("call"),
+                        outboundName, argumentText)])
             ];
         }
 
@@ -116,10 +92,10 @@ public static partial class ProtocolConverter
             if (output is null && itemType == "tool_search_output")
             {
                 output = GetValue(inputItem, "tools") ?? new List<object?>();
-                return [Obj(("role", "tool"), ("tool_call_id", callId), ("content", JsonDumps(output)))];
+                return [CreateCanonicalHistoryMessage("tool", JsonDumps(output), resultId: callId)];
             }
             output ??= string.Empty;
-            return [Obj(("role", "tool"), ("tool_call_id", callId), ("content", StringifyContent(output)))];
+            return [CreateCanonicalHistoryMessage("tool", StringifyContent(output), resultId: callId)];
         }
 
         if (itemType == "reasoning")
@@ -130,11 +106,10 @@ public static partial class ProtocolConverter
                 return [];
             }
 
-            var msg = Obj(("role", "assistant"), ("content", string.Empty), ("reasoning_content", reasoning));
             var encryptedContent = StringifyContent(GetValue(inputItem, "encrypted_content") ?? string.Empty).Trim();
-            if (!string.IsNullOrEmpty(encryptedContent) && encryptedContent.StartsWith(AnthropicThinkingPrefix, StringComparison.Ordinal))
-                msg["anthropic_thinking_encrypted"] = encryptedContent;
-            return [msg];
+            return [CreateCanonicalHistoryMessage("assistant", string.Empty, reasoning: reasoning,
+                thinking: !string.IsNullOrEmpty(encryptedContent) && encryptedContent.StartsWith(AnthropicThinkingPrefix, StringComparison.Ordinal)
+                    ? encryptedContent : null)];
         }
 
         if (itemType == "web_search_call")
@@ -143,33 +118,24 @@ public static partial class ProtocolConverter
             {
                 var callId = GetValue(inputItem, "call_id") ?? GetValue(inputItem, "id") ?? NewId("call");
                 var action = ObjectValue(inputItem, "action");
-                var toolCall = Obj(
-                    ("id", callId),
-                    ("type", "function"),
-                    ("function", Obj(
-                        ("name", "web_search"),
-                        ("arguments", JsonDumps(Obj(("query", GetValue(action, "query") ?? string.Empty)))))));
+                var toolCall = CreateCanonicalHistoryCall(callId, "web_search",
+                    JsonDumps(Obj(("query", GetValue(action, "query") ?? string.Empty))));
                 return
                 [
-                    Obj(
-                        ("role", "assistant"),
-                        ("content", string.Empty),
-                        ("tool_calls", new List<object?> { toolCall })),
-                    Obj(
-                        ("role", "tool"),
-                        ("tool_call_id", callId),
-                        ("content", JsonDumps(GetValue(inputItem, "opencodex_result") ?? new Dictionary<string, object?>())))
+                    CreateCanonicalHistoryMessage("assistant", string.Empty, [toolCall]),
+                    CreateCanonicalHistoryMessage("tool",
+                        JsonDumps(GetValue(inputItem, "opencodex_result") ?? new Dictionary<string, object?>()), resultId: callId)
                 ];
             }
 
             var metadataText = ResponsesMetadataItemToText(inputItem);
-            return string.IsNullOrEmpty(metadataText) ? [] : [Obj(("role", "assistant"), ("content", metadataText))];
+            return string.IsNullOrEmpty(metadataText) ? [] : [CreateCanonicalHistoryMessage("assistant", metadataText)];
         }
 
         if (!string.IsNullOrEmpty(itemType) && !inputItem.ContainsKey("role") && !inputItem.ContainsKey("content"))
         {
             var metadataText = ResponsesMetadataItemToText(inputItem);
-            return string.IsNullOrEmpty(metadataText) ? [] : [Obj(("role", "assistant"), ("content", metadataText))];
+            return string.IsNullOrEmpty(metadataText) ? [] : [CreateCanonicalHistoryMessage("assistant", metadataText)];
         }
 
         var role = GetString(inputItem, "role") ?? "user";
@@ -179,31 +145,41 @@ public static partial class ProtocolConverter
         }
 
         var content = ResponsesContentToChatContent(GetValue(inputItem, "content") ?? string.Empty);
-        return IsEmptyChatContent(content) ? [] : [Obj(("role", role), ("content", content))];
+        return IsEmptyChatContent(content) ? [] : [CreateCanonicalHistoryMessage(role, content)];
     }
 
-    private static (string Instructions, List<object?> InputItems) MessagesToResponsesInput(List<object?> messages)
+    /// <summary>
+    /// 请求调用参数共享 MCP 补全、apply_patch 规范化和 custom 原文包装顺序。
+    /// </summary>
+    private static string PrepareCanonicalInvocationArguments(
+        string type, string name, object? arguments, ToolWireNameEntry? entry)
+    {
+        arguments = EnrichMcpToolCallArguments(entry, arguments);
+        var argumentName = entry?.ResponsesName ?? name;
+        arguments = NormalizeApplyPatchArguments(type, argumentName, arguments);
+        if (type == "custom_tool_call" && !IsApplyPatchPublic(argumentName))
+            arguments = Obj(("input", arguments));
+        return JsonDumps(arguments);
+    }
+
+    /// <summary>
+    /// 最终 Responses 写入直接读取类型消息；预读取保持调用校验先于 MCP 结果索引的既有顺序。
+    /// </summary>
+    private static (string Instructions, List<object?> InputItems) MessagesToResponsesInput(IList<CanonicalMessage> messages)
     {
         var instructions = new List<string>();
         var inputItems = new List<object?>();
-        var nativeMcpResults = messages
-            .Where(item => TryAsObject(item, out var message)
-                && GetString(message, "role") == "tool"
-                && GetString(message, "native_type") == "mcp")
-            .Select(AsObject)
-            .Where(message => HasNonNullValue(message, "tool_call_id"))
-            .ToDictionary(message => Convert.ToString(GetValue(message, "tool_call_id"))!, message => message, StringComparer.Ordinal);
-        foreach (var item in messages)
+        var outputFields = new Dictionary<CanonicalMessage,
+            (object? Content, IReadOnlyList<CanonicalRequestInvocation> Calls)>(ReferenceEqualityComparer.Instance);
+        foreach (var message in messages)
+            outputFields[message] = ReadCanonicalRequestOutputMessage(message);
+        var nativeMcpResults = IndexNativeMcpRequestResults(messages);
+        foreach (var message in messages)
         {
-            if (!TryAsObject(item, out var message))
-            {
-                continue;
-            }
-
-            var role = GetString(message, "role") ?? "user";
+            var role = CanonicalOutputRole(message) ?? "user";
             if (role is "system" or "developer")
             {
-                var text = StringifyContent(GetValue(message, "content") ?? string.Empty);
+                var text = StringifyContent(outputFields[message].Content ?? string.Empty);
                 if (!string.IsNullOrEmpty(text))
                 {
                     instructions.Add(text);
@@ -212,11 +188,13 @@ public static partial class ProtocolConverter
                 continue;
             }
 
-            var reasoningContent = StringifyContent(GetValue(message, "reasoning_content") ?? string.Empty).Trim();
-            var anthropicThinkingEncrypted = GetString(message, "anthropic_thinking_encrypted") ?? string.Empty;
+            var reasoningContent = StringifyContent(
+                (CanonicalOutputHasField(message, "reasoning_content") ? CanonicalHistoryReasoning(message) : null) ?? string.Empty).Trim();
+            var anthropicThinkingEncrypted = CanonicalOutputHasField(message, "anthropic_thinking_encrypted")
+                ? CanonicalHistoryThinking(message) ?? string.Empty : string.Empty;
             if (role == "assistant" && !string.IsNullOrEmpty(reasoningContent))
             {
-                // Prefer encoded thinking blocks (with signatures) over plain text
+                // 签名思考块优先于普通文本，来源读取与最终写入共用原有签名规则。
                 if (!string.IsNullOrEmpty(anthropicThinkingEncrypted)
                     && anthropicThinkingEncrypted.StartsWith(AnthropicThinkingPrefix, StringComparison.Ordinal))
                 {
@@ -234,44 +212,40 @@ public static partial class ProtocolConverter
 
             if (role == "tool")
             {
-                if (GetString(message, "native_type") == "mcp")
+                if (CanonicalOutputNativeType(message) == "mcp")
                 {
                     continue;
                 }
 
                 inputItems.Add(Obj(
                     ("type", "function_call_output"),
-                    ("call_id", GetValue(message, "tool_call_id")),
-                    ("output", StringifyContent(GetValue(message, "content") ?? string.Empty))));
+                    ("call_id", CanonicalOutputResultId(message)),
+                    ("output", StringifyContent(outputFields[message].Content ?? string.Empty))));
                 continue;
             }
 
             inputItems.Add(Obj(
                 ("type", "message"),
                 ("role", role),
-                ("content", ChatContentToResponsesContent(GetValue(message, "content") ?? string.Empty, role))));
+                ("content", ChatContentToResponsesContent(outputFields[message].Content ?? string.Empty, role))));
 
-            foreach (var toolCallItem in ListValue(message, "tool_calls"))
+            if (!CanonicalOutputHasField(message, "tool_calls")) continue;
+            foreach (var invocation in outputFields[message].Calls)
             {
-                if (!TryAsObject(toolCallItem, out var toolCall))
+                if (invocation.NativeType == "mcp")
                 {
-                    continue;
-                }
-
-                var function = ObjectValue(toolCall, "function");
-                if (GetString(toolCall, "native_type") == "mcp")
-                {
-                    var callId = GetValue(toolCall, "id") ?? NewId("mcp");
+                    var callId = invocation.Id ?? NewId("mcp");
                     var mcpCall = Obj(
                         ("type", "mcp_call"),
                         ("id", callId),
-                        ("server_label", GetValue(toolCall, "server_name") ?? string.Empty),
-                        ("name", GetValue(function, "name") ?? string.Empty),
-                        ("arguments", GetValue(function, "arguments") ?? "{}"));
+                        ("server_label", invocation.ServerName ?? string.Empty),
+                        ("name", invocation.Name ?? string.Empty),
+                        ("arguments", invocation.Arguments ?? "{}"));
                     if (nativeMcpResults.TryGetValue(Convert.ToString(callId) ?? string.Empty, out var result))
                     {
-                        var isError = IsTruthy(GetValue(result, "is_error"));
-                        mcpCall[isError ? "error" : "output"] = StringifyContent(GetValue(result, "content") ?? string.Empty);
+                        var isError = IsTruthy(CanonicalOutputHasField(result, "is_error")
+                            ? result.WireIsError is { } error ? error.Value : result.IsError : null);
+                        mcpCall[isError ? "error" : "output"] = StringifyContent(outputFields[result].Content ?? string.Empty);
                         mcpCall["status"] = isError ? "failed" : "completed";
                     }
 
@@ -281,47 +255,23 @@ public static partial class ProtocolConverter
 
                 inputItems.Add(Obj(
                     ("type", "function_call"),
-                    ("call_id", GetValue(toolCall, "id")),
-                    ("arguments", GetValue(function, "arguments") ?? "{}"),
-                    ("name", GetValue(function, "name") ?? string.Empty)));
+                    ("call_id", invocation.Id),
+                    ("arguments", invocation.Arguments ?? "{}"),
+                    ("name", invocation.Name ?? string.Empty)));
             }
         }
 
         return (string.Join("\n\n", instructions), inputItems);
     }
 
-    private static List<object?> MergeSystemMessages(List<object?> messages)
-    {
-        var systemParts = new List<string>();
-        var nonSystem = new List<object?>();
-        foreach (var item in messages)
-        {
-            if (!TryAsObject(item, out var message))
-            {
-                continue;
-            }
+    private static Dictionary<string, CanonicalMessage> IndexNativeMcpRequestResults(IList<CanonicalMessage> messages) =>
+        messages
+            .Where(message => CanonicalOutputRole(message) == "tool" && CanonicalOutputNativeType(message) == "mcp")
+            .Where(message => CanonicalOutputResultId(message) is not null)
+            .ToDictionary(message => Convert.ToString(CanonicalOutputResultId(message))!, message => message, StringComparer.Ordinal);
 
-            if (GetString(message, "role") == "system")
-            {
-                var content = StringifyContent(GetValue(message, "content") ?? string.Empty);
-                if (!string.IsNullOrEmpty(content))
-                {
-                    systemParts.Add(content);
-                }
-
-                continue;
-            }
-
-            nonSystem.Add(message);
-        }
-
-        if (systemParts.Count == 0)
-        {
-            return nonSystem;
-        }
-
-        return [Obj(("role", "system"), ("content", string.Join("\n\n", systemParts))), .. nonSystem];
-    }
+    internal static List<object?> MergeSystemMessages(List<object?> messages) =>
+        MergeCanonicalSystemHistoryBoundary(messages);
 
     /// <summary>
     /// 临时修复：为 MCP 工具补全必需参数

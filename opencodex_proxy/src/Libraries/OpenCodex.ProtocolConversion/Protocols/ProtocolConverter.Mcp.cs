@@ -1,4 +1,5 @@
 using OpenCodex.ProtocolConversion.Errors;
+using OpenCodex.ProtocolConversion.Models;
 
 namespace OpenCodex.ProtocolConversion;
 
@@ -9,85 +10,41 @@ public static partial class ProtocolConverter
     private const string ResponsesMcpDialect = "responses";
     private const string AnthropicMcpDialect = "anthropic";
 
-    internal static bool IsNativeRemoteMcpCanonicalTool(Dictionary<string, object?> tool)
-    {
-        return string.Equals(GetString(tool, "native_type"), NativeRemoteMcpType, StringComparison.Ordinal)
-            && string.Equals(GetString(tool, "mcp_kind"), NativeRemoteMcpKind, StringComparison.Ordinal);
-    }
-
-    internal static bool IsLegacyNamespaceMcpCanonicalTool(Dictionary<string, object?> tool)
-    {
-        if (IsNativeRemoteMcpCanonicalTool(tool))
-        {
-            return false;
-        }
-
-        var namespaceName = GetString(tool, "namespace") ?? string.Empty;
-        var name = GetString(tool, "name") ?? string.Empty;
-        return namespaceName.StartsWith("mcp__", StringComparison.Ordinal)
-            || name.StartsWith("mcp__", StringComparison.Ordinal);
-    }
-
-    internal static void EnsureRemoteMcpToolsConvertible(List<object?> canonicalTools, string targetProtocol)
-    {
-        foreach (var item in canonicalTools)
-        {
-            if (!TryAsObject(item, out var tool) || !IsNativeRemoteMcpCanonicalTool(tool))
-            {
-                continue;
-            }
-
-            var convertible = targetProtocol switch
-            {
-                Responses => TryCanonicalMcpToolToResponses(tool, out _, out var responsesError)
-                    ? null
-                    : responsesError,
-                Messages => TryCanonicalMcpToolToAnthropic(tool, out _, out var messagesError)
-                    ? null
-                    : messagesError,
-                Chat => "Chat Completions has no native remote MCP tool definition; use a Responses/Messages upstream or an explicit proxy-side MCP bridge",
-                _ => $"unsupported target protocol: {targetProtocol}"
-            };
-
-            if (!string.IsNullOrEmpty(convertible))
-            {
-                ThrowRemoteMcpConversionError(tool, targetProtocol, convertible);
-            }
-        }
-    }
-
-    internal static List<object?> BuildAnthropicMcpServers(List<object?> canonicalTools)
+    internal static List<object?> BuildAnthropicMcpServers(IReadOnlyList<CanonicalToolOutputFields> canonicalTools)
     {
         var result = new List<object?>();
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var item in canonicalTools)
+        foreach (var fields in canonicalTools)
         {
-            if (!TryAsObject(item, out var tool) || !IsNativeRemoteMcpCanonicalTool(tool))
+            var metadata = fields.Metadata;
+            if (NormalizeJsonValue(fields.NativeType) is not NativeRemoteMcpType
+                || GetString(metadata, "mcp_kind") != NativeRemoteMcpKind)
             {
                 continue;
             }
 
-            var name = GetString(tool, "mcp_server_name")
-                ?? GetString(tool, "server_label")
-                ?? GetString(tool, "name")
+            var name = GetString(metadata, "mcp_server_name")
+                ?? GetString(metadata, "server_label")
+                ?? NormalizeJsonValue(fields.Name) as string
                 ?? string.Empty;
             if (name.Length == 0 || !seenNames.Add(name))
             {
                 continue;
             }
 
-            if (TryAsObject(GetValue(tool, "mcp_server"), out var rawServer) && rawServer.Count > 0)
+            if (TryAsObject(GetValue(metadata, "mcp_server"), out var rawServer) && rawServer.Count > 0)
             {
                 result.Add(DeepCopy(rawServer));
                 continue;
             }
 
-            var serverUrl = GetString(tool, "server_url");
+            var serverUrl = GetString(metadata, "server_url");
             if (string.IsNullOrEmpty(serverUrl))
             {
+                var mcpMetadata = new Dictionary<string, object?>(metadata, StringComparer.Ordinal) { ["name"] = fields.Name };
                 ThrowRemoteMcpConversionError(
-                    tool,
+                    mcpMetadata,
                     Messages,
                     "Anthropic MCP connector conversion requires server_url; OpenAI connector_id/tunnel_id tools cannot be represented as Anthropic mcp_servers");
             }
@@ -97,7 +54,7 @@ public static partial class ProtocolConverter
                 ("name", name),
                 ("url", serverUrl));
 
-            var authorization = GetString(tool, "authorization");
+            var authorization = GetString(metadata, "authorization");
             if (!string.IsNullOrEmpty(authorization))
             {
                 server["authorization_token"] = authorization;
@@ -109,8 +66,11 @@ public static partial class ProtocolConverter
         return result;
     }
 
-    internal static List<object?> EnrichCanonicalMcpToolsWithAnthropicServers(
-        List<object?> canonicalTools,
+    /// <summary>
+    /// 服务器按名称取最后配置；所有声明隔离复制，只有原生 MCP 元数据接受补全。
+    /// </summary>
+    internal static IList<CanonicalToolDefinition> EnrichCanonicalMcpToolsWithAnthropicServers(
+        IList<CanonicalToolDefinition> canonicalTools,
         object? mcpServers)
     {
         var serversByName = new Dictionary<string, Dictionary<string, object?>>(StringComparer.Ordinal);
@@ -128,50 +88,32 @@ public static partial class ProtocolConverter
             }
         }
 
-        var result = new List<object?>(canonicalTools.Count);
-        foreach (var item in canonicalTools)
+        var result = new List<CanonicalToolDefinition>(canonicalTools.Count);
+        foreach (var tool in canonicalTools)
         {
-            if (!TryAsObject(item, out var tool) || !IsNativeRemoteMcpCanonicalTool(tool))
+            var name = DeepCopy(tool.WireName!.Value.Value);
+            var metadata = AsObject(DeepCopy(tool.WireExtensionData!));
+            var parameters = DeepCopy(tool.WireInputSchema!.Value.Value);
+            if (tool.NativeType == NativeRemoteMcpType && GetString(metadata, "mcp_kind") == NativeRemoteMcpKind)
             {
-                result.Add(DeepCopy(item));
-                continue;
+                var serverName = GetString(metadata, "mcp_server_name")
+                    ?? GetString(metadata, "server_label") ?? name as string ?? string.Empty;
+                if (serversByName.TryGetValue(serverName, out var server))
+                {
+                    metadata["mcp_server"] = DeepCopy(server);
+                    metadata["server_label"] = serverName;
+                    if (HasNonNullValue(server, "url")) metadata["server_url"] = GetValue(server, "url");
+                    if (HasNonNullValue(server, "authorization_token"))
+                        metadata["authorization"] = GetValue(server, "authorization_token");
+                    var toolConfiguration = ObjectValue(server, "tool_configuration");
+                    if (HasNonNullValue(toolConfiguration, "enabled"))
+                        metadata["mcp_server_enabled"] = GetValue(toolConfiguration, "enabled");
+                    if (HasNonNullValue(toolConfiguration, "allowed_tools"))
+                        metadata["allowed_tools"] = DeepCopy(GetValue(toolConfiguration, "allowed_tools"));
+                }
             }
-
-            var enriched = AsObject(DeepCopy(tool));
-            var serverName = GetString(enriched, "mcp_server_name")
-                ?? GetString(enriched, "server_label")
-                ?? GetString(enriched, "name")
-                ?? string.Empty;
-            if (!serversByName.TryGetValue(serverName, out var server))
-            {
-                result.Add(enriched);
-                continue;
-            }
-
-            enriched["mcp_server"] = DeepCopy(server);
-            enriched["server_label"] = serverName;
-            if (HasNonNullValue(server, "url"))
-            {
-                enriched["server_url"] = GetValue(server, "url");
-            }
-
-            if (HasNonNullValue(server, "authorization_token"))
-            {
-                enriched["authorization"] = GetValue(server, "authorization_token");
-            }
-
-            var toolConfiguration = ObjectValue(server, "tool_configuration");
-            if (HasNonNullValue(toolConfiguration, "enabled"))
-            {
-                enriched["mcp_server_enabled"] = GetValue(toolConfiguration, "enabled");
-            }
-
-            if (HasNonNullValue(toolConfiguration, "allowed_tools"))
-            {
-                enriched["allowed_tools"] = DeepCopy(GetValue(toolConfiguration, "allowed_tools"));
-            }
-
-            result.Add(enriched);
+            result.Add(CanonicalModelMapper.CreateRequestToolDefinition(name, tool.WireType!.Value.Value,
+                parameters, metadata, preserveWireValues: true));
         }
 
         return result;
@@ -182,7 +124,7 @@ public static partial class ProtocolConverter
         return string.Equals(GetString(tool, "type"), "mcp_toolset", StringComparison.Ordinal);
     }
 
-    private static Dictionary<string, object?> ResponsesMcpToolToCanonical(Dictionary<string, object?> tool)
+    private static CanonicalToolDefinition ReadCanonicalResponsesMcpTool(Dictionary<string, object?> tool)
     {
         var serverLabel = GetString(tool, "server_label")
             ?? GetString(tool, "name")
@@ -192,17 +134,15 @@ public static partial class ProtocolConverter
             throw new BadRequestException("Responses native MCP tool requires server_label");
         }
 
-        var canonical = Obj(
-            ("name", serverLabel),
+        var metadata = Obj(
             ("description", GetValue(tool, "server_description") ?? GetValue(tool, "description") ?? string.Empty),
-            ("parameters", new Dictionary<string, object?>()),
             ("native_type", NativeRemoteMcpType),
             ("mcp_kind", NativeRemoteMcpKind),
             ("mcp_dialect", ResponsesMcpDialect),
             ("server_label", serverLabel),
             ("raw", DeepCopy(tool)));
 
-        CopyMcpFields(tool, canonical,
+        CopyMcpFields(tool, metadata,
             "server_url",
             "connector_id",
             "tunnel_id",
@@ -212,19 +152,18 @@ public static partial class ProtocolConverter
             "require_approval",
             "defer_loading",
             "allowed_callers");
-        return canonical;
+        return CanonicalModelMapper.CreateRequestToolDefinition(serverLabel, null,
+            new Dictionary<string, object?>(), metadata, preserveWireValues: true);
     }
 
-    private static Dictionary<string, object?> AnthropicMcpToolsetToCanonical(Dictionary<string, object?> tool)
+    private static CanonicalToolDefinition ReadCanonicalAnthropicMcpToolset(Dictionary<string, object?> tool)
     {
         var serverName = GetString(tool, "mcp_server_name")
             ?? GetString(tool, "name")
             ?? string.Empty;
 
-        var canonical = Obj(
-            ("name", serverName),
+        var metadata = Obj(
             ("description", GetValue(tool, "description") ?? string.Empty),
-            ("parameters", new Dictionary<string, object?>()),
             ("native_type", NativeRemoteMcpType),
             ("mcp_kind", NativeRemoteMcpKind),
             ("mcp_dialect", AnthropicMcpDialect),
@@ -232,8 +171,9 @@ public static partial class ProtocolConverter
             ("server_label", serverName),
             ("raw", DeepCopy(tool)));
 
-        CopyMcpFields(tool, canonical, "default_config", "configs");
-        return canonical;
+        CopyMcpFields(tool, metadata, "default_config", "configs");
+        return CanonicalModelMapper.CreateRequestToolDefinition(serverName, null,
+            new Dictionary<string, object?>(), metadata, preserveWireValues: true);
     }
 
     private static bool TryCanonicalMcpToolToResponses(

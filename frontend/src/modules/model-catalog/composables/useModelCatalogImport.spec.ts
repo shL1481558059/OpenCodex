@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   importCatalog: vi.fn(),
   exportCatalog: vi.fn(),
 }));
+const messageMock = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 
 vi.mock("../api/modelCatalog", () => ({
   syncModelCatalog: (...args: unknown[]) => mocks.sync(...args),
@@ -51,12 +52,59 @@ function setup(onImported = vi.fn(async () => undefined)) {
   let importApi!: ReturnType<typeof useModelCatalogImport>;
   scope = effectScope();
   scope.run(() => {
-    importApi = useModelCatalogImport({ onImported });
+    importApi = useModelCatalogImport({
+      onImported,
+      onWarning: messageMock.warning,
+      onError: messageMock.error,
+      onInfo: messageMock.info,
+    });
   });
   return { importApi, onImported };
 }
 
 describe("模型目录导入提交代次隔离", () => {
+  it("同步无新增先关闭和重置，再只发一次 info", async () => {
+    mocks.sync.mockResolvedValueOnce({ ...DRY_RUN_RESULT, models: { created: 0 }, created_model_keys: [] });
+    const { importApi } = setup();
+    messageMock.info.mockImplementationOnce(() => expect(importApi.catalogImportVisible.value).toBe(false));
+    await importApi.startSync("incremental");
+    expect(messageMock.info).toHaveBeenCalledOnce();
+    expect(messageMock.info).toHaveBeenCalledWith("没有新模型，已是最新");
+    expect(importApi.catalogSyncing.value).toBe(false);
+  });
+
+  it("导出错误在 exporting 清理前提示，AbortError 不新增提示", async () => {
+    const { importApi } = setup();
+    mocks.exportCatalog.mockRejectedValueOnce(new Error("export failed"));
+    messageMock.error.mockImplementationOnce(() => expect(importApi.catalogExporting.value).toBe(true));
+    await expect(importApi.exportCatalog()).resolves.toBe(false);
+    expect(messageMock.error).toHaveBeenCalledWith("export failed");
+    expect(importApi.catalogExporting.value).toBe(false);
+    mocks.exportCatalog.mockRejectedValueOnce(new DOMException("aborted", "AbortError"));
+    await expect(importApi.exportCatalog()).resolves.toBe(false);
+    expect(messageMock.error).toHaveBeenCalledOnce();
+  });
+
+  it("坏文件先清空文件输入再提示，不预览或打开弹窗", async () => {
+    const { importApi } = setup();
+    const input = { value: "bad.json", files: [{ name: "bad.json", text: async () => "{" }] };
+    await importApi.handleCatalogFileSelected({ target: input } as unknown as Event);
+    expect(input.value).toBe("");
+    expect(messageMock.error).toHaveBeenCalledWith("文件不是合法 JSON");
+    expect(mocks.importCatalog).not.toHaveBeenCalled();
+    expect(importApi.catalogImportVisible.value).toBe(false);
+  });
+
+  it("预览失败只写 reducer 错误，不增加 error toast", async () => {
+    const { importApi } = setup();
+    mocks.sync.mockRejectedValueOnce(new Error("preview failed"));
+    await importApi.startSync("incremental");
+    expect(importApi.catalogImportState.phase).toBe("error");
+    expect(importApi.catalogImportState.errors).toEqual(["preview failed"]);
+    expect(messageMock.error).not.toHaveBeenCalled();
+    expect(importApi.catalogImportVisible.value).toBe(true);
+  });
+
   it("提交进行中禁止关闭弹窗", async () => {
     const pending = deferred<unknown>();
     mocks.sync.mockResolvedValueOnce(DRY_RUN_RESULT).mockReturnValueOnce(pending.promise);
@@ -73,6 +121,7 @@ describe("模型目录导入提交代次隔离", () => {
     importApi.requestCloseCatalogImportDialog(done);
     expect(done).not.toHaveBeenCalled();
     expect(importApi.catalogImportVisible.value).toBe(true);
+    expect(messageMock.warning).toHaveBeenCalledWith("正在处理中，请稍候");
 
     pending.resolve(COMMIT_RESULT);
     await flushPromises();

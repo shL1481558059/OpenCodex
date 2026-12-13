@@ -1,5 +1,4 @@
 import { computed, onScopeDispose, reactive, ref, type Ref } from "vue";
-import { ElMessage } from "element-plus/es/components/message/index.mjs";
 import { isAbortError, toErrorMessage } from "@/shared/http/client";
 import { createRequestScope } from "@/shared/utils/async";
 import { downloadJson } from "@/shared/utils/download";
@@ -23,6 +22,9 @@ import { canConfirmCatalogImport, catalogImportDialogTitle } from "../state/mode
 export interface UseModelCatalogImportOptions {
   /** 导入 / 同步写入成功后刷新供应商 + 模型列表。 */
   onImported: () => Promise<unknown> | void;
+  onWarning: (message: string) => void;
+  onError: (message: string) => void;
+  onInfo: (message: string) => void;
 }
 
 /**
@@ -82,7 +84,7 @@ export function useModelCatalogImport(options: UseModelCatalogImportOptions) {
    */
   function requestClose(done?: () => void): void {
     if (busy.value) {
-      ElMessage.warning("正在处理中，请稍候");
+      options.onWarning("正在处理中，请稍候");
       return;
     }
     closeDialog();
@@ -103,7 +105,7 @@ export function useModelCatalogImport(options: UseModelCatalogImportOptions) {
       return true;
     } catch (error) {
       if (isAbortError(error)) return false;
-      ElMessage.error(toErrorMessage(error));
+      options.onError(toErrorMessage(error));
       return false;
     } finally {
       exporting.value = false;
@@ -120,7 +122,7 @@ export function useModelCatalogImport(options: UseModelCatalogImportOptions) {
     try {
       parsedDocument = parseModelCatalogFile(await file.text(), file.name) as Record<string, unknown>;
     } catch (error) {
-      ElMessage.error(toErrorMessage(error));
+      options.onError(toErrorMessage(error));
       return;
     }
     if (disposed) return;
@@ -170,7 +172,7 @@ export function useModelCatalogImport(options: UseModelCatalogImportOptions) {
       if (current !== previewGeneration || disposed) return;
       if (shouldCloseAfterSyncDryRun(importState, data)) {
         closeDialog();
-        ElMessage.info("没有新模型，已是最新");
+        options.onInfo("没有新模型，已是最新");
         return;
       }
       dispatch({ type: "dry-run-result", result: data });

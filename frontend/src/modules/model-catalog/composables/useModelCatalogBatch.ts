@@ -1,6 +1,4 @@
 import { ref, type ComputedRef } from "vue";
-import { ElMessage } from "element-plus/es/components/message/index.mjs";
-import { ElMessageBox } from "element-plus/es/components/message-box/index.mjs";
 import { isAbortError, toErrorMessage } from "@/shared/http/client";
 import { batchModelInfos, type ModelBatchAction, type ModelInfo } from "../api/modelCatalog";
 
@@ -9,6 +7,11 @@ export interface UseModelCatalogBatchOptions {
   selectedIds: () => string[];
   clearSelection: () => void;
   refreshModels: () => Promise<unknown>;
+  onSuccess: (message: string) => void;
+  onWarning: (message: string) => void;
+  onError: (message: string) => void;
+  /** 页面持有确认文案；拒绝仍沿原 catch 解释为取消。 */
+  confirmDelete: (count: number) => Promise<unknown>;
 }
 
 /**
@@ -29,18 +32,18 @@ export function useModelCatalogBatch(options: UseModelCatalogBatchOptions) {
       const deleted = data?.deleted_ids?.length || 0;
       const errors = Array.isArray(data?.errors) ? data.errors : [];
       if (action === "delete") {
-        ElMessage.success(`已删除 ${deleted} 个模型`);
+        options.onSuccess(`已删除 ${deleted} 个模型`);
       } else {
-        ElMessage.success(`已${action === "enable" ? "启用" : "停用"} ${updated} 个模型`);
+        options.onSuccess(`已${action === "enable" ? "启用" : "停用"} ${updated} 个模型`);
       }
       if (errors.length > 0) {
-        ElMessage.warning(errors.join("；"));
+        options.onWarning(errors.join("；"));
       }
       options.clearSelection();
       await options.refreshModels();
     } catch (error) {
       if (isAbortError(error)) return;
-      ElMessage.error(toErrorMessage(error));
+      options.onError(toErrorMessage(error));
     } finally {
       batchAction.value = "";
     }
@@ -59,16 +62,12 @@ export function useModelCatalogBatch(options: UseModelCatalogBatchOptions) {
     const enabledCount = options.selectedModels.value.filter((model) => model.enabled !== false).length;
     const willDelete = options.selectedModels.value.filter((model) => model.enabled === false);
     if (enabledCount > 0) {
-      ElMessage.warning(`批量删除仅支持停用状态模型，其中 ${enabledCount} 个启用模型请先停用`);
+      options.onWarning(`批量删除仅支持停用状态模型，其中 ${enabledCount} 个启用模型请先停用`);
       return;
     }
     if (willDelete.length === 0) return;
     try {
-      await ElMessageBox.confirm(
-        `确定删除 ${willDelete.length} 个模型？删除后不可恢复。`,
-        "批量删除",
-        { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
-      );
+      await options.confirmDelete(willDelete.length);
     } catch {
       return;
     }

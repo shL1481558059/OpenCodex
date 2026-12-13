@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using OpenCodex.Core.Domain;
 using OpenCodex.Core.Errors;
 using OpenCodex.ProtocolConversion;
+using OpenCodex.ProtocolConversion.Streaming;
 using OpenCodex.Core.Services.Proxy;
 using OpenCodex.CoreBase.Abstractions;
 using OpenCodex.CoreBase.Domain.Proxy;
@@ -85,11 +86,20 @@ public sealed class ChannelDiagnosticsLogTests : IDisposable
         Assert.Contains("\"text\":\"你好\"", detail.Get(RequestLogContentSlot.UpstreamRequestBody), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task TestChannelStreamEmitsDiagnosticDetailEvent()
+    [Theory]
+    [InlineData(ProtocolConverter.Responses, "upstream-model")]
+    [InlineData(ProtocolConverter.Chat, "gpt-4o-2024-08-06")]
+    [InlineData(ProtocolConverter.Messages, "claude-sonnet-upstream")]
+    public async Task TestChannelStreamEmitsDiagnosticDetailEvent(string protocol, string expectedUpstreamModel)
     {
+        _factory.UpstreamClient = protocol switch
+        {
+            ProtocolConverter.Chat => new ChatUpstreamClient(),
+            ProtocolConverter.Messages => new MessagesUpstreamClient(),
+            _ => new ResponsesUpstreamClient()
+        };
         var cookie = await LoginAndReadSessionCookie();
-        var channelId = await CreateChannelAsync(cookie);
+        var channelId = await CreateChannelAsync(cookie, type: protocol);
 
         var (statusCode, body) = await SendStreamRequestWithCookie(
             "/test-channel/stream",
@@ -104,20 +114,59 @@ public sealed class ChannelDiagnosticsLogTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, statusCode);
         Assert.Contains("event: channel_test.completed", body, StringComparison.Ordinal);
-        Assert.True(
-            body.IndexOf("event: channel_test.completed", StringComparison.Ordinal)
-            < body.IndexOf("data: [DONE]", StringComparison.Ordinal));
+        if (protocol == ProtocolConverter.Responses)
+        {
+            Assert.True(
+                body.IndexOf("event: channel_test.completed", StringComparison.Ordinal)
+                < body.IndexOf("data: [DONE]", StringComparison.Ordinal));
+            Assert.Contains("\"output\":[{\"id\":\"msg_test\"", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"output_text\":\"pong\"", body, StringComparison.Ordinal);
+        }
         Assert.Contains("\"status_code\":200", body, StringComparison.Ordinal);
         Assert.Contains("\"request_model\":\"public-model\"", body, StringComparison.Ordinal);
-        Assert.Contains("\"upstream_model\":\"upstream-model\"", body, StringComparison.Ordinal);
+        Assert.Contains($"\"upstream_model\":\"{expectedUpstreamModel}\"", body, StringComparison.Ordinal);
         Assert.Contains("\"upstream_response\"", body, StringComparison.Ordinal);
-        Assert.Contains("\"output\":[{\"id\":\"msg_test\"", body, StringComparison.Ordinal);
         Assert.Contains("\"text\":\"pong\"", body, StringComparison.Ordinal);
-        Assert.DoesNotContain("\"output_text\":\"pong\"", body, StringComparison.Ordinal);
         Assert.Contains("\"upstream_request\"", body, StringComparison.Ordinal);
         Assert.Contains("\"stream\":true", body, StringComparison.Ordinal);
         Assert.DoesNotContain(SecretApiKey, body, StringComparison.Ordinal);
         Assert.DoesNotContain(SecretHeaderValue, body, StringComparison.Ordinal);
+        var completed = ReadCompletedEvent(body, 200);
+        Assert.Equal(protocol, completed.GetProperty("channel_type").GetString());
+        Assert.Equal("public-model", completed.GetProperty("request_model").GetString());
+        Assert.Equal(expectedUpstreamModel, completed.GetProperty("upstream_model").GetString());
+        Assert.True(completed.GetProperty("upstream_request").GetProperty("stream").GetBoolean());
+        Assert.Equal(JsonValueKind.Object, completed.GetProperty("upstream_response").ValueKind);
+        Assert.False(completed.TryGetProperty("error_response", out _));
+    }
+
+    /// <summary>
+    /// 已保存渠道配置失效仍以配置错误及单个诊断完成事件返回，不额外调用上游。
+    /// </summary>
+    [Fact]
+    public async Task TestChannelStreamForInvalidSavedConfigCompletesOnce()
+    {
+        var cookie = await LoginAndReadSessionCookie();
+        var channelId = await CreateChannelAsync(cookie);
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={_factory.DbPath}"))
+        {
+            var channel = context.Channels.Single(item => item.Id == channelId);
+            channel.BaseUrl = string.Empty;
+            context.SaveChanges();
+        }
+        var (statusCode, body) = await SendStreamRequestWithCookie(
+            "/test-channel/stream", cookie,
+            new { channel_id = channelId, model = "public-model", input = "hello", max_output_tokens = 32 });
+
+        Assert.Equal(HttpStatusCode.OK, statusCode);
+        var completed = ReadCompletedEvent(body, 400);
+        Assert.Equal("config_error", completed.GetProperty("error_response").GetProperty("error").GetProperty("type").GetString());
+        Assert.True(body.IndexOf("event: channel_test.error", StringComparison.Ordinal)
+            < body.IndexOf("event: channel_test.completed", StringComparison.Ordinal));
+        using var db = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={_factory.DbPath}");
+        var log = Assert.Single(db.RequestLogs.Where(item => item.Path == "/test-channel/stream"));
+        Assert.Equal(400, log.StatusCode);
+        Assert.Equal(ProxyRequestTypes.Diagnostic, log.RequestType);
     }
 
     [Fact]
@@ -206,6 +255,9 @@ public sealed class ChannelDiagnosticsLogTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, statusCode);
         Assert.Contains("channel_test.error", body, StringComparison.Ordinal);
         Assert.Contains("404", body, StringComparison.Ordinal);
+        ReadCompletedEvent(body, 404);
+        Assert.True(body.IndexOf("event: channel_test.error", StringComparison.Ordinal)
+            < body.IndexOf("event: channel_test.completed", StringComparison.Ordinal));
 
         using var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={_factory.DbPath}");
         context.Database.Migrate();
@@ -249,6 +301,11 @@ public sealed class ChannelDiagnosticsLogTests : IDisposable
         Assert.Contains("401", body, StringComparison.Ordinal);
         // 诊断事件必须带上上游原始错误体，而不是只有捕获元数据。
         Assert.Contains("Incorrect API key provided", body, StringComparison.Ordinal);
+        var completed = ReadCompletedEvent(body, 401);
+        Assert.Equal("public-model", completed.GetProperty("request_model").GetString());
+        Assert.Equal("upstream-model", completed.GetProperty("upstream_model").GetString());
+        Assert.True(body.IndexOf("event: channel_test.error", StringComparison.Ordinal)
+            < body.IndexOf("event: channel_test.completed", StringComparison.Ordinal));
 
         using var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={_factory.DbPath}");
         context.Database.Migrate();
@@ -261,6 +318,20 @@ public sealed class ChannelDiagnosticsLogTests : IDisposable
             "Incorrect API key provided",
             detail.Get(RequestLogContentSlot.UpstreamResponseBody),
             StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 用既有 SSE 解析器确认单个完整诊断事件，不依赖正文子串次数。
+    /// </summary>
+    private static JsonElement ReadCompletedEvent(string body, int expectedStatus)
+    {
+        var frames = new SseFrameReader().Feed(body).ToList();
+        var completed = Assert.Single(frames, frame => frame.Event?.EventName == "channel_test.completed");
+        Assert.True(completed.BoundaryComplete);
+        Assert.False(completed.Malformed);
+        var data = JsonSerializer.SerializeToElement(completed.Event!.Data);
+        Assert.Equal(expectedStatus, data.GetProperty("status_code").GetInt32());
+        return data;
     }
 
     public void Dispose()

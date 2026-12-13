@@ -1,459 +1,26 @@
 using OpenCodex.ProtocolConversion.Errors;
+using OpenCodex.ProtocolConversion.Models;
 
 namespace OpenCodex.ProtocolConversion;
 
 public static partial class ProtocolConverter
 {
-    internal static Dictionary<string, object?> ToCanonicalRequest(
-        Dictionary<string, object?> payload,
-        string protocol,
-        IReadOnlyDictionary<string, object?>? compat,
-        ToolWireNamePlan? toolWireNamePlan,
-        List<object?>? canonicalTools)
-    {
-        return protocol switch
-        {
-            Responses => ResponsesRequestToCanonical(payload, compat, toolWireNamePlan, canonicalTools),
-            Chat => ChatRequestToCanonical(payload, compat),
-            Messages => MessagesRequestToCanonical(payload, compat),
-            _ => throw new BadRequestException($"unsupported source protocol: {protocol}")
-        };
-    }
-
-    internal static Dictionary<string, object?> FromCanonicalRequest(
-        Dictionary<string, object?> canonical,
-        string protocol,
-        ToolWireNamePlan? toolWireNamePlan,
-        bool preserveExtensions = false)
-    {
-        return protocol switch
-        {
-            Responses => CanonicalToResponsesRequest(canonical, preserveExtensions),
-            Chat => CanonicalToChatRequest(canonical, toolWireNamePlan, preserveExtensions),
-            Messages => CanonicalToMessagesRequest(canonical, toolWireNamePlan, preserveExtensions),
-            _ => throw new BadRequestException($"unsupported target protocol: {protocol}")
-        };
-    }
-
-    private static Dictionary<string, object?> ResponsesRequestToCanonical(
-        Dictionary<string, object?> payload,
-        IReadOnlyDictionary<string, object?>? compat,
-        ToolWireNamePlan? toolWireNamePlan,
-        List<object?>? canonicalTools)
-    {
-        var messages = new List<object?>();
-        var instructions = GetValue(payload, "instructions");
-        var hasPlanModeTag = ResponsesPayloadHasPlanModeTag(payload);
-        if (IsTruthy(instructions))
-        {
-            messages.Add(Obj(("role", "system"), ("content", StringifyContent(instructions))));
-        }
-
-        var rawInput = GetValue(payload, "input") ?? new List<object?>();
-        if (rawInput is string inputText)
-        {
-            messages.Add(Obj(("role", "user"), ("content", inputText)));
-        }
-        else if (TryAsList(rawInput, out var inputItems))
-        {
-            foreach (var item in inputItems)
-            {
-                messages.AddRange(ResponsesInputItemToMessages(item, toolWireNamePlan));
-            }
-        }
-        else
-        {
-            throw new BadRequestException("responses input must be a string or list");
-        }
-
-        messages = NormalizeChatToolHistory(messages);
-        messages = MergeSystemMessages(messages);
-        if (hasPlanModeTag)
-        {
-            messages = AppendSystemInstruction(messages, PlanModeTagInstruction);
-        }
-
-        return Obj(
-            ("model", GetValue(payload, "model")),
-            ("messages", messages),
-            ("tools", canonicalTools ?? ResponsesRequestToolsToCanonical(payload, compat)),
-            ("tool_choice", GetValue(payload, "tool_choice")),
-            ("params", CopyCommonRequestParams(payload, Responses)));
-    }
-
-    private static Dictionary<string, object?> ChatRequestToCanonical(Dictionary<string, object?> payload, IReadOnlyDictionary<string, object?>? compat)
-    {
-        var messages = new List<object?>();
-        foreach (var item in ListValue(payload, "messages"))
-        {
-            if (TryAsObject(item, out var message))
-            {
-                messages.Add(message);
-            }
-        }
-
-        return Obj(
-            ("model", GetValue(payload, "model")),
-            ("messages", messages),
-            ("tools", ChatToolsToCanonical(GetValue(payload, "tools"), compat)),
-            ("tool_choice", GetValue(payload, "tool_choice")),
-            ("params", CopyCommonRequestParams(payload, Chat)));
-    }
-
-    private static Dictionary<string, object?> MessagesRequestToCanonical(Dictionary<string, object?> payload, IReadOnlyDictionary<string, object?>? compat)
-    {
-        var messages = new List<object?>();
-        var system = GetValue(payload, "system");
-        if (IsTruthy(system))
-        {
-            messages.Add(Obj(("role", "system"), ("content", StringifyContent(system))));
-        }
-
-        foreach (var item in ListValue(payload, "messages"))
-        {
-            if (!TryAsObject(item, out var message))
-            {
-                continue;
-            }
-
-            messages.AddRange(AnthropicMessageToCanonicalMessages(message));
-        }
-
-        return Obj(
-            ("model", GetValue(payload, "model")),
-            ("messages", messages),
-            ("tools", AnthropicToolsToCanonical(GetValue(payload, "tools"), GetValue(payload, "mcp_servers"))),
-            ("tool_choice", GetValue(payload, "tool_choice")),
-            ("params", CopyCommonRequestParams(payload, Messages)));
-    }
-
-    private static Dictionary<string, object?> CanonicalToResponsesRequest(
-        Dictionary<string, object?> canonical,
-        bool preserveExtensions)
-    {
-        var result = Obj(("model", GetValue(canonical, "model")));
-        MergeInto(result, ObjectValue(canonical, "params"));
-
-        if (HasNonNullValue(result, "reasoning_effort") && !HasNonNullValue(result, "reasoning"))
-        {
-            result["reasoning"] = Obj(("effort", GetValue(result, "reasoning_effort")));
-        }
-
-        if (TryAsObject(GetValue(result, "response_format"), out var responseFormat) && !HasNonNullValue(result, "text"))
-        {
-            result["text"] = Obj(("format", ChatResponseFormatToResponsesFormat(responseFormat)));
-        }
-
-        if (TryAsObject(GetValue(result, "output_config"), out var outputConfig)
-            && TryAsObject(GetValue(outputConfig, "format"), out var outputFormat)
-            && !HasNonNullValue(result, "text"))
-        {
-            result["text"] = Obj(("format", DeepCopy(outputFormat)));
-        }
-
-        var (instructions, input) = MessagesToResponsesInput(ListValue(canonical, "messages"));
-        if (!string.IsNullOrEmpty(instructions))
-        {
-            result["instructions"] = instructions;
-        }
-
-        result["input"] = input;
-
-        var tools = CanonicalToolsToResponses(ListValue(canonical, "tools"));
-        if (tools.Count > 0)
-        {
-            result["tools"] = tools;
-        }
-
-        if (HasNonNullValue(canonical, "tool_choice"))
-        {
-            result["tool_choice"] = ToolChoiceToResponses(GetValue(canonical, "tool_choice"));
-        }
-
-        if (result.ContainsKey("max_tokens") && !result.ContainsKey("max_output_tokens"))
-        {
-            result["max_output_tokens"] = result["max_tokens"];
-            result.Remove("max_tokens");
-        }
-
-        if (!preserveExtensions)
-        {
-            FilterRequestParameters(result, Responses);
-        }
-
-        return result;
-    }
-
-    private static Dictionary<string, object?> CanonicalToChatRequest(
-        Dictionary<string, object?> canonical,
-        ToolWireNamePlan? toolWireNamePlan,
-        bool preserveExtensions)
-    {
-        var result = Obj(("model", GetValue(canonical, "model")), ("messages", new List<object?>()));
-        MergeInto(result, ObjectValue(canonical, "params"));
-
-        if (TryAsObject(GetValue(result, "reasoning"), out var reasoning)
-            && HasNonNullValue(reasoning, "effort")
-            && !HasNonNullValue(result, "reasoning_effort"))
-        {
-            result["reasoning_effort"] = GetValue(reasoning, "effort");
-        }
-
-        if (TryAsObject(GetValue(result, "text"), out var textConfig)
-            && TryAsObject(GetValue(textConfig, "format"), out var responsesFormat)
-            && !HasNonNullValue(result, "response_format"))
-        {
-            result["response_format"] = ResponsesFormatToChatResponseFormat(responsesFormat);
-        }
-
-        if (TryAsObject(GetValue(result, "output_config"), out var outputConfig)
-            && TryAsObject(GetValue(outputConfig, "format"), out var outputFormat)
-            && !HasNonNullValue(result, "response_format"))
-        {
-            result["response_format"] = ResponsesFormatToChatResponseFormat(outputFormat);
-        }
-
-        var outputMessages = ListValue(result, "messages");
-        var preserveThinkingHistory = IsTruthy(GetValue(result, "_ocxp_preserve_thinking_history"));
-        result.Remove("_ocxp_preserve_thinking_history");
-
-        foreach (var item in ListValue(canonical, "messages"))
-        {
-            if (!TryAsObject(item, out var message))
-            {
-                continue;
-            }
-
-            var role = GetString(message, "role") ?? "user";
-            if (ListValue(message, "tool_calls").Any(item => TryAsObject(item, out var call) && GetString(call, "native_type") == "mcp")
-                || (role == "tool" && GetString(message, "native_type") == "mcp"))
-            {
-                throw new BadRequestException("native MCP history cannot be represented by Chat Completions; use Responses or Messages protocol");
-            }
-
-            var converted = new Dictionary<string, object?>(StringComparer.Ordinal);
-            foreach (var key in new[] { "role", "content", "tool_calls", "tool_call_id", "name", "reasoning_content", "anthropic_thinking_encrypted" }
-                     .Where(key => preserveThinkingHistory || key is not "reasoning_content" and not "anthropic_thinking_encrypted"))
-            {
-                if (message.TryGetValue(key, out var value))
-                {
-                    converted[key] = value;
-                }
-            }
-
-            if (GetString(converted, "role") == "developer")
-            {
-                converted["role"] = "system";
-            }
-
-            outputMessages.Add(converted);
-        }
-
-        var tools = CanonicalToolsToChat(ListValue(canonical, "tools"), toolWireNamePlan);
-        if (tools.Count > 0)
-        {
-            result["tools"] = tools;
-        }
-
-        if (HasNonNullValue(canonical, "tool_choice"))
-        {
-            result["tool_choice"] = ToolChoiceToChat(GetValue(canonical, "tool_choice"), toolWireNamePlan);
-        }
-
-        if (result.ContainsKey("max_output_tokens") && !result.ContainsKey("max_tokens"))
-        {
-            result["max_tokens"] = result["max_output_tokens"];
-            result.Remove("max_output_tokens");
-        }
-
-        if (result.TryGetValue("stop_sequences", out var stopSequences) && !result.ContainsKey("stop"))
-        {
-            result["stop"] = stopSequences;
-        }
-
-        if (!preserveExtensions)
-        {
-            FilterRequestParameters(result, Chat);
-        }
-
-        return result;
-    }
-
-    private static Dictionary<string, object?> CanonicalToMessagesRequest(
-        Dictionary<string, object?> canonical,
-        ToolWireNamePlan? toolWireNamePlan,
-        bool preserveExtensions)
-    {
-        var result = Obj(("model", GetValue(canonical, "model")), ("messages", new List<object?>()));
-        MergeInto(result, ObjectValue(canonical, "params"));
-
-        if (TryAsObject(GetValue(result, "text"), out var textConfig)
-            && TryAsObject(GetValue(textConfig, "format"), out var format)
-            && !HasNonNullValue(result, "output_config"))
-        {
-            result["output_config"] = Obj(("format", DeepCopy(format)));
-        }
-
-        if (TryAsObject(GetValue(result, "response_format"), out var responseFormat)
-            && !HasNonNullValue(result, "output_config"))
-        {
-            result["output_config"] = Obj(("format", ChatResponseFormatToResponsesFormat(responseFormat)));
-        }
-
-        DropResponsesOnlyParamsForMessages(result);
-
-        // Read internal marker injected by ChannelCompatRequestRewriter
-        var preserveThinkingHistory = IsTruthy(GetValue(result, "_ocxp_preserve_thinking_history"));
-        result.Remove("_ocxp_preserve_thinking_history");
-
-        // If the upstream already has a thinking param, respect it
-        var alreadyHasThinking = TryAsObject(GetValue(result, "thinking"), out _);
-        var injectedThinkingBlocks = false;
-
-        var systemParts = new List<string>();
-        var outputMessages = ListValue(result, "messages");
-        foreach (var item in ListValue(canonical, "messages"))
-        {
-            if (!TryAsObject(item, out var message))
-            {
-                continue;
-            }
-
-            var role = GetString(message, "role") ?? "user";
-            if (role is "system" or "developer")
-            {
-                var text = StringifyContent(GetValue(message, "content"));
-                if (!string.IsNullOrEmpty(text))
-                {
-                    systemParts.Add(text);
-                }
-
-                continue;
-            }
-
-            if (role == "tool")
-            {
-                var nativeMcp = GetString(message, "native_type") == "mcp";
-                outputMessages.Add(Obj(
-                    ("role", "user"),
-                    ("content", new List<object?>
-                    {
-                        Obj(
-                            ("type", nativeMcp ? "mcp_tool_result" : "tool_result"),
-                            ("tool_use_id", GetValue(message, "tool_call_id")),
-                            ("is_error", nativeMcp ? GetValue(message, "is_error") ?? false : null),
-                            ("content", StringifyContent(GetValue(message, "content") ?? string.Empty)))
-                    })));
-                continue;
-            }
-
-            if (role == "assistant" && preserveThinkingHistory)
-            {
-                var anthropicThinkingEncrypted = GetString(message, "anthropic_thinking_encrypted") ?? string.Empty;
-                if (!string.IsNullOrEmpty(anthropicThinkingEncrypted)
-                    && TryDecodeAnthropicThinkingBlocks(anthropicThinkingEncrypted, out var decodedBlocks)
-                    && decodedBlocks.Count > 0)
-                {
-                    var content = CanonicalMessageToAnthropicContent(message);
-                    content.InsertRange(0, decodedBlocks);
-                    outputMessages.Add(Obj(("role", role), ("content", content)));
-                    injectedThinkingBlocks = true;
-                    continue;
-                }
-
-                // 没有可用签名时（如 Responses 入口只带 reasoning summary）降级为文本块，
-                // 避免整条推理历史被丢弃、只剩下空 content 的 assistant 消息。
-                var reasoningText = StringifyContent(GetValue(message, "reasoning_content") ?? string.Empty).Trim();
-                if (!string.IsNullOrEmpty(reasoningText))
-                {
-                    var content = CanonicalMessageToAnthropicContent(message);
-                    content.Insert(0, Obj(
-                        ("type", "text"),
-                        ("text", $"{ReasoningTextOpenTag}\n{reasoningText}\n{ReasoningTextCloseTag}")));
-                    outputMessages.Add(Obj(("role", role), ("content", content)));
-                    continue;
-                }
-            }
-
-            outputMessages.Add(Obj(
-                ("role", role),
-                ("content", CanonicalMessageToAnthropicContent(message))));
-        }
-
-        if (systemParts.Count > 0)
-        {
-            result["system"] = string.Join("\n\n", systemParts);
-        }
-
-        var tools = CanonicalToolsToAnthropic(ListValue(canonical, "tools"), toolWireNamePlan);
-        if (tools.Count > 0)
-        {
-            result["tools"] = tools;
-        }
-
-        var mcpServers = BuildAnthropicMcpServers(ListValue(canonical, "tools"));
-        if (mcpServers.Count > 0)
-        {
-            result["mcp_servers"] = mcpServers;
-        }
-
-        if (HasNonNullValue(canonical, "tool_choice"))
-        {
-            result["tool_choice"] = ToolChoiceToMessages(GetValue(canonical, "tool_choice"), toolWireNamePlan);
-        }
-
-        if (result.ContainsKey("max_output_tokens") && !result.ContainsKey("max_tokens"))
-        {
-            result["max_tokens"] = result["max_output_tokens"];
-            result.Remove("max_output_tokens");
-        }
-
-        if (result.TryGetValue("stop", out var stop) && !result.ContainsKey("stop_sequences"))
-        {
-            result["stop_sequences"] = stop is string stopText
-                ? new List<object?> { stopText }
-                : DeepCopy(stop);
-        }
-
-        // Auto-inject thinking param when preserve_thinking_history is enabled
-        // and we injected thinking blocks into assistant messages
-        if (preserveThinkingHistory && !alreadyHasThinking && injectedThinkingBlocks)
-        {
-            var budgetTokens = ToInt(GetValue(result, "_ocxp_thinking_budget_tokens"));
-            result.Remove("_ocxp_thinking_budget_tokens");
-            if (budgetTokens <= 0)
-            {
-                budgetTokens = 10000;
-            }
-
-            result["thinking"] = Obj(("type", "enabled"), ("budget_tokens", budgetTokens));
-        }
-
-        if (!preserveExtensions)
-        {
-            FilterRequestParameters(result, Messages);
-        }
-        if (!HasNonNullValue(result, "max_tokens"))
-        {
-            result["max_tokens"] = 4096;
-        }
-
-        return result;
-    }
-
-    private static List<object?> AnthropicMessageToCanonicalMessages(Dictionary<string, object?> message)
+    /// <summary>
+    /// 直接展开 Messages 正文、调用和结果为类型历史，保留块顺序、参数原文和签名思考。
+    /// </summary>
+    internal static IList<CanonicalMessage> ReadCanonicalMessagesRequestItem(Dictionary<string, object?> message)
     {
         var role = GetString(message, "role") ?? "user";
         var rawContent = GetValue(message, "content") ?? string.Empty;
         if (!TryAsList(rawContent, out var blocks))
         {
-            return [Obj(("role", role), ("content", AnthropicContentToChatContent(rawContent)))];
+            return [CreateCanonicalHistoryMessage(role, AnthropicContentToChatContent(rawContent))];
         }
 
         if (role == "assistant")
         {
             var normalBlocks = new List<object?>();
-            var toolCalls = new List<object?>();
+            var toolCalls = new List<CanonicalToolCall>();
             var reasoningParts = new List<string>();
             var thinkingBlocks = new List<object?>();
             foreach (var blockItem in blocks)
@@ -466,19 +33,10 @@ public static partial class ProtocolConverter
                 var type = GetString(block, "type") ?? string.Empty;
                 if (type is "tool_use" or "mcp_tool_use")
                 {
-                    var toolCall = Obj(
-                        ("id", GetValue(block, "id") ?? NewId("call")),
-                        ("type", "function"),
-                        ("function", Obj(
-                            ("name", GetValue(block, "name") ?? string.Empty),
-                            ("arguments", JsonDumps(GetValue(block, "input") ?? new Dictionary<string, object?>())))));
-                    if (type == "mcp_tool_use")
-                    {
-                        toolCall["native_type"] = "mcp";
-                        toolCall["server_name"] = GetValue(block, "server_name");
-                    }
-
-                    toolCalls.Add(toolCall);
+                    toolCalls.Add(CreateCanonicalHistoryCall(
+                        GetValue(block, "id") ?? NewId("call"), GetValue(block, "name") ?? string.Empty,
+                        JsonDumps(GetValue(block, "input") ?? new Dictionary<string, object?>()),
+                        type == "mcp_tool_use" ? "mcp" : null, GetValue(block, "server_name")));
                     continue;
                 }
 
@@ -498,29 +56,15 @@ public static partial class ProtocolConverter
                 normalBlocks.Add(DeepCopy(block));
             }
 
-            var canonical = Obj(
-                ("role", "assistant"),
-                ("content", AnthropicContentToChatContent(normalBlocks)));
-            if (toolCalls.Count > 0)
-            {
-                canonical["tool_calls"] = toolCalls;
-            }
-
             var reasoning = string.Concat(reasoningParts);
-            if (!string.IsNullOrEmpty(reasoning))
-            {
-                canonical["reasoning_content"] = reasoning;
-            }
-
-            if (thinkingBlocks.Any(item => TryAsObject(item, out var block) && HasNonNullValue(block, "signature")))
-            {
-                canonical["anthropic_thinking_encrypted"] = EncodeAnthropicThinkingBlocks(thinkingBlocks);
-            }
-
-            return [canonical];
+            var thinking = thinkingBlocks.Any(item => TryAsObject(item, out var block) && HasNonNullValue(block, "signature"))
+                ? EncodeAnthropicThinkingBlocks(thinkingBlocks) : null;
+            return [CreateCanonicalHistoryMessage("assistant", AnthropicContentToChatContent(normalBlocks),
+                toolCalls.Count > 0 ? toolCalls : null, reasoning: string.IsNullOrEmpty(reasoning) ? null : reasoning,
+                thinking: thinking)];
         }
 
-        var result = new List<object?>();
+        var result = new List<CanonicalMessage>();
         var pendingBlocks = new List<object?>();
         void FlushPending()
         {
@@ -532,7 +76,7 @@ public static partial class ProtocolConverter
             var content = AnthropicContentToChatContent(pendingBlocks);
             if (!IsEmptyChatContent(content))
             {
-                result.Add(Obj(("role", role), ("content", content)));
+                result.Add(CreateCanonicalHistoryMessage(role, content));
             }
 
             pendingBlocks.Clear();
@@ -553,50 +97,16 @@ public static partial class ProtocolConverter
             }
 
             FlushPending();
-            var toolMessage = Obj(
-                ("role", "tool"),
-                ("tool_call_id", GetValue(block, "tool_use_id")),
-                ("content", AnthropicContentToChatContent(GetValue(block, "content") ?? string.Empty)));
-            if (HasNonNullValue(block, "is_error"))
-            {
-                toolMessage["is_error"] = GetValue(block, "is_error");
-            }
-
-            if (type == "mcp_tool_result")
-            {
-                toolMessage["native_type"] = "mcp";
-            }
-
-            result.Add(toolMessage);
+            result.Add(CreateCanonicalHistoryMessage("tool",
+                AnthropicContentToChatContent(GetValue(block, "content") ?? string.Empty),
+                resultId: GetValue(block, "tool_use_id"), nativeType: type == "mcp_tool_result" ? "mcp" : null,
+                error: HasNonNullValue(block, "is_error") ? GetValue(block, "is_error") : null));
         }
 
         FlushPending();
         return result;
     }
 
-
-    private static List<object?> CanonicalMessageToAnthropicContent(Dictionary<string, object?> message)
-    {
-        var content = ChatContentToAnthropicContent(GetValue(message, "content") ?? string.Empty);
-        foreach (var toolCallItem in ListValue(message, "tool_calls"))
-        {
-            if (!TryAsObject(toolCallItem, out var toolCall))
-            {
-                continue;
-            }
-
-            var function = ObjectValue(toolCall, "function");
-            var nativeMcp = GetString(toolCall, "native_type") == "mcp";
-            content.Add(Obj(
-                ("type", nativeMcp ? "mcp_tool_use" : "tool_use"),
-                ("id", GetValue(toolCall, "id")),
-                ("name", GetValue(function, "name") ?? GetValue(toolCall, "name")),
-                ("server_name", nativeMcp ? GetValue(toolCall, "server_name") ?? string.Empty : null),
-                ("input", ParseJsonObject(GetValue(function, "arguments") ?? GetValue(toolCall, "arguments") ?? "{}"))));
-        }
-
-        return content;
-    }
 
     private static void DropResponsesOnlyParamsForMessages(Dictionary<string, object?> payload)
     {
@@ -728,27 +238,8 @@ public static partial class ProtocolConverter
             ("strict", GetValue(jsonSchema, "strict") ?? true));
     }
 
-    private static List<object?> AppendSystemInstruction(List<object?> messages, string instruction)
-    {
-        if (string.IsNullOrEmpty(instruction))
-        {
-            return messages;
-        }
-
-        if (messages.Count > 0 && TryAsObject(messages[0], out var firstMessage) && GetString(firstMessage, "role") == "system")
-        {
-            var result = messages.Select(DeepCopy).ToList();
-            var firstResult = AsObject(result[0]);
-            var content = StringifyContent(GetValue(firstResult, "content") ?? string.Empty);
-            firstResult["content"] = string.IsNullOrEmpty(content)
-                ? instruction
-                : $"{content}\n\n{instruction}";
-            result[0] = firstResult;
-            return result;
-        }
-
-        return [Obj(("role", "system"), ("content", instruction)), .. messages];
-    }
+    internal static List<object?> AppendSystemInstruction(List<object?> messages, string instruction) =>
+        AppendCanonicalSystemHistoryBoundary(messages, instruction);
 
     private static bool ResponsesPayloadHasPlanModeTag(Dictionary<string, object?> payload)
     {
