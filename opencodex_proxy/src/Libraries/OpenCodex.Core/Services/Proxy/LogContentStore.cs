@@ -365,13 +365,16 @@ internal sealed class LogContentStore
             }
         }
 
-        for (var attempt = 0; attempt < 2; attempt++)
+        while (true)
         {
             var missingBlocks = compressedByHash
                 .Where(pair => !existing.ContainsKey(pair.Key))
+                .OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => new LogContentBlock
                 {
-                    Id = Guid.NewGuid(),
+                    // Stable primary keys keep PostgreSQL's insert ordering consistent for
+                    // concurrent writers that share content-addressed blocks.
+                    Id = new Guid(Convert.FromHexString(pair.Key).AsSpan(0, 16)),
                     Sha256 = pair.Key,
                     RawLength = pair.Value.OriginalLength,
                     StoredLength = pair.Value.Data.Length,
@@ -404,11 +407,18 @@ internal sealed class LogContentStore
                 // 未提交的插入,Detach 新增实体后重查,以实际落库的行作为引用依据。
                 RollbackToSavepoint("log_content_blocks");
                 DetachEntities(missingBlocks);
+                var previouslyFoundCount = existing.Count;
                 existing = QueryBlocks(hashes);
+                if (existing.Count == chunkPlansByHash.Count)
+                {
+                    return ValidateBlocks(existing, chunkPlansByHash.Values);
+                }
+                if (existing.Count <= previouslyFoundCount)
+                {
+                    throw;
+                }
             }
         }
-
-        throw new InvalidDataException("One or more content-addressed log blocks could not be persisted.");
     }
 
     private Dictionary<string, BlockRef> QueryBlocks(IReadOnlyList<string> hashes)

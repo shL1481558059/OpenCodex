@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 using OpenCodex.Core.Domain;
 using OpenCodex.Core.Services.Proxy;
 using OpenCodex.CoreBase.Data;
@@ -495,6 +496,161 @@ public sealed class LogContentStoreTests
         Assert.Empty(context.LogContentBlocks);
     }
 
+    [PostgresTheory]
+    [InlineData("LogContentBlocks")]
+    [InlineData("LogContentManifests")]
+    public async Task Write_ConcurrentContent_RecoversUniqueKeyRace(string tableName)
+    {
+        var connectionString = Environment.GetEnvironmentVariable("OPENCODEX_TEST_POSTGRES_CONNECTION")!;
+        var schema = $"log_content_race_{Guid.NewGuid():N}";
+        await using (var admin = new NpgsqlConnection(connectionString))
+        {
+            await admin.OpenAsync();
+            await using var createSchema = admin.CreateCommand();
+            createSchema.CommandText = $"CREATE SCHEMA \"{schema}\"";
+            await createSchema.ExecuteNonQueryAsync();
+        }
+
+        var scopedConnectionString = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            SearchPath = schema
+        }.ConnectionString;
+        try
+        {
+            using (var bootstrap = OpenCodexDbContextFactory.Create("postgres", scopedConnectionString))
+            {
+                bootstrap.Database.Migrate();
+            }
+
+            const int concurrentWrites = 8;
+            var commonPrefix = DeterministicText(91, 480 * 1024);
+            var sharedValue = $"concurrent-log-content-{Guid.NewGuid():N}:{commonPrefix}";
+            var values = Enumerable.Range(0, concurrentWrites)
+                .Select(index => tableName == "LogContentBlocks"
+                    ? $"{commonPrefix}:session-{index:D2}:{DeterministicText(300 + index, 32 * 1024)}"
+                    : sharedValue)
+                .ToList();
+            var contentBytes = values.Select(System.Text.Encoding.UTF8.GetBytes).ToList();
+            var logIds = new List<Guid>(concurrentWrites);
+            using var spool = new ProxyAuditSpool(new()
+            {
+                Directory = Path.Combine(Path.GetTempPath(), "opencodex-content-race", schema),
+                MemoryThresholdBytes = 0
+            });
+            using (var seed = OpenCodexDbContextFactory.Create("postgres", scopedConnectionString))
+            {
+                for (var index = 0; index < concurrentWrites; index++)
+                {
+                    logIds.Add(AddLog(seed, $"race-{schema}-{index}"));
+                }
+
+                if (tableName == "LogContentManifests")
+                {
+                    var plan = LogContentCodec.Plan(contentBytes[0]);
+                    foreach (var chunkPlan in plan.Chunks)
+                    {
+                        seed.LogContentBlocks.Add(CreateBlock(
+                            LogContentCodec.Compress(plan.Source, chunkPlan)));
+                    }
+                }
+
+                seed.SaveChanges();
+            }
+
+            var barrier = new ContentLookupBarrier(tableName, concurrentWrites);
+            await Task.WhenAll(logIds.Select((logId, index) => Task.Run(() =>
+            {
+                using var context = CreatePostgresContext(scopedConnectionString, barrier);
+                using var body = spool.CaptureUtf8(contentBytes[index]);
+                new LogContentStore(context).WriteBodies(
+                    logId, [RequestLogContentSlot.RequestBody], _ => body);
+            })));
+            Assert.True(barrier.SynchronizedReads >= concurrentWrites);
+
+            using var verify = OpenCodexDbContextFactory.Create("postgres", scopedConnectionString);
+            Assert.Equal(concurrentWrites, verify.RequestLogContentRefs.Count());
+            Assert.Equal(tableName == "LogContentManifests" ? 1 : concurrentWrites,
+                verify.LogContentManifests.Count());
+            for (var index = 0; index < logIds.Count; index++)
+            {
+                Assert.Equal(values[index], new LogContentStore(verify).Read(logIds[index])
+                    .Get(RequestLogContentSlot.RequestBody));
+            }
+        }
+        finally
+        {
+            await using var admin = new NpgsqlConnection(connectionString);
+            await admin.OpenAsync();
+            await using var dropSchema = admin.CreateCommand();
+            dropSchema.CommandText = $"DROP SCHEMA IF EXISTS \"{schema}\" CASCADE";
+            await dropSchema.ExecuteNonQueryAsync();
+        }
+    }
+
+    [PostgresFact]
+    public async Task Write_BlockUniqueConflictsWithMultipleWinners_UsesFinalRequery()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("OPENCODEX_TEST_POSTGRES_CONNECTION")!;
+        var schema = $"log_content_retry_{Guid.NewGuid():N}";
+        await using (var admin = new NpgsqlConnection(connectionString))
+        {
+            await admin.OpenAsync();
+            await using var createSchema = admin.CreateCommand();
+            createSchema.CommandText = $"CREATE SCHEMA \"{schema}\"";
+            await createSchema.ExecuteNonQueryAsync();
+        }
+
+        var scopedConnectionString = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            SearchPath = schema
+        }.ConnectionString;
+        try
+        {
+            using (var bootstrap = OpenCodexDbContextFactory.Create("postgres", scopedConnectionString))
+            {
+                bootstrap.Database.Migrate();
+            }
+
+            var value = DeterministicText(814, 32 * 1024 + 1);
+            var bytes = System.Text.Encoding.UTF8.GetBytes(value);
+            var plan = LogContentCodec.Plan(bytes);
+            Assert.True(plan.Chunks.Count >= 2);
+            var competingBlocks = plan.Chunks
+                .Select(chunk => CreateBlock(LogContentCodec.Compress(plan.Source, chunk)))
+                .ToList();
+            Guid logId;
+            using (var seed = OpenCodexDbContextFactory.Create("postgres", scopedConnectionString))
+            {
+                logId = AddLog(seed, $"retry-{schema}");
+                seed.SaveChanges();
+            }
+
+            var conflictWriter = new CompetingBlockWriter(scopedConnectionString,
+            [
+                competingBlocks.Take(1).ToList(),
+                competingBlocks.Skip(1).ToList()
+            ]);
+            using (var context = CreatePostgresContext(scopedConnectionString, conflictWriter))
+            {
+                new LogContentStore(context).Write(logId, Values(value));
+            }
+
+            Assert.Equal(competingBlocks.Count, conflictWriter.InjectedBlocks);
+            using var verify = OpenCodexDbContextFactory.Create("postgres", scopedConnectionString);
+            Assert.Equal(value, new LogContentStore(verify).Read(logId)
+                .Get(RequestLogContentSlot.RequestBody));
+            Assert.Equal(plan.Chunks.Count, verify.LogContentBlocks.Count());
+        }
+        finally
+        {
+            await using var admin = new NpgsqlConnection(connectionString);
+            await admin.OpenAsync();
+            await using var dropSchema = admin.CreateCommand();
+            dropSchema.CommandText = $"DROP SCHEMA IF EXISTS \"{schema}\" CASCADE";
+            await dropSchema.ExecuteNonQueryAsync();
+        }
+    }
+
     private static (string DbPath, Guid FirstLogId, Guid SecondLogId) CreateDatabaseWithTwoLogs()
     {
         var dbPath = CreateDatabase();
@@ -546,6 +702,27 @@ public sealed class LogContentStoreTests
         builder.AddInterceptors(probe);
         return new OpenCodexSqliteDbContext(builder.Options);
     }
+
+    private static OpenCodexPostgresDbContext CreatePostgresContext(
+        string connectionString,
+        DbCommandInterceptor interceptor)
+    {
+        var builder = new DbContextOptionsBuilder<OpenCodexPostgresDbContext>();
+        OpenCodexDbContextFactory.ConfigurePostgres(builder, connectionString);
+        builder.AddInterceptors(interceptor);
+        return new OpenCodexPostgresDbContext(builder.Options);
+    }
+
+    private static LogContentBlock CreateBlock(EncodedLogContentChunk chunk) => new()
+    {
+        Id = Guid.NewGuid(),
+        Sha256 = chunk.Hash,
+        RawLength = chunk.OriginalLength,
+        StoredLength = chunk.Data.Length,
+        Compression = chunk.Codec,
+        Data = chunk.Data,
+        CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0
+    };
 
     private static List<Guid> ReadBlockIds(IOpenCodexDbContext context, Guid logId)
     {
@@ -649,6 +826,86 @@ public sealed class LogContentStoreTests
             }
 
             return new ValueTask<InterceptionResult<DbDataReader>>(result);
+        }
+    }
+
+    private sealed class ContentLookupBarrier(string tableName, int parties) : DbCommandInterceptor
+    {
+        private readonly Barrier _barrier = new(parties);
+        private int _synchronizedReads;
+
+        public int SynchronizedReads => Volatile.Read(ref _synchronizedReads);
+
+        public override DbDataReader ReaderExecuted(
+            DbCommand command,
+            CommandExecutedEventData eventData,
+            DbDataReader result)
+        {
+            if (command.CommandText.Contains($"FROM \"{tableName}\"", StringComparison.OrdinalIgnoreCase)
+                && Interlocked.Increment(ref _synchronizedReads) <= _barrier.ParticipantCount)
+            {
+                if (!_barrier.SignalAndWait(TimeSpan.FromSeconds(30)))
+                {
+                    throw new TimeoutException($"Timed out synchronizing reads from {tableName}.");
+                }
+            }
+
+            return result;
+        }
+    }
+
+    private sealed class CompetingBlockWriter(
+        string connectionString,
+        IReadOnlyList<IReadOnlyList<LogContentBlock>> competingBatches) : DbCommandInterceptor
+    {
+        private int _interceptedInserts;
+        private int _injectedBlocks;
+
+        public int InjectedBlocks => Volatile.Read(ref _injectedBlocks);
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            if (!command.CommandText.Contains(
+                    "INSERT INTO \"LogContentBlocks\"", StringComparison.OrdinalIgnoreCase))
+            {
+                return result;
+            }
+
+            var index = Interlocked.Increment(ref _interceptedInserts) - 1;
+            if (index < competingBatches.Count)
+            {
+                using var competing = OpenCodexDbContextFactory.Create("postgres", connectionString);
+                competing.LogContentBlocks.AddRange(competingBatches[index]);
+                competing.SaveChanges();
+                Interlocked.Add(ref _injectedBlocks, competingBatches[index].Count);
+            }
+
+            return result;
+        }
+    }
+}
+
+internal sealed class PostgresFactAttribute : FactAttribute
+{
+    public PostgresFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCODEX_TEST_POSTGRES_CONNECTION")))
+        {
+            Skip = "Set OPENCODEX_TEST_POSTGRES_CONNECTION to run the PostgreSQL race test.";
+        }
+    }
+}
+
+internal sealed class PostgresTheoryAttribute : TheoryAttribute
+{
+    public PostgresTheoryAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCODEX_TEST_POSTGRES_CONNECTION")))
+        {
+            Skip = "Set OPENCODEX_TEST_POSTGRES_CONNECTION to run the PostgreSQL race test.";
         }
     }
 }
