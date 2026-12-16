@@ -103,6 +103,7 @@ export interface RecentErrorItem {
   created_at: number;
   model: string;
   upstream_model: string;
+  channel_id: string;
   channel_name: string;
   status_code: number | null;
   error: string;
@@ -115,6 +116,7 @@ export interface LogDetailResponse {
   created_at?: number | null;
   model?: string | null;
   upstream_model?: string | null;
+  channel_id?: string | null;
   channel_name?: string | null;
   owner_username?: string | null;
   status_code?: number | null;

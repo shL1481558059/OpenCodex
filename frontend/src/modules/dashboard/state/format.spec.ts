@@ -43,6 +43,44 @@ describe("模型与错误格式化", () => {
     expect(formatModelPair(null)).toBe("- / -");
   });
 
+  it("formatModelPair 将渠道作用域模型替换为渠道名，并保护不匹配的渠道", () => {
+    const scopedModel =
+      "ocxp-channel-0123456789abcdef0123456789abcdef/gpt-6.1-sol";
+
+    expect(
+      formatModelPair({
+        model: scopedModel,
+        upstream_model: "gpt-6.1-sol",
+        channel_id: "01234567-89ab-cdef-0123-456789abcdef",
+        channel_name: "主渠道",
+      }),
+    ).toBe("主渠道/gpt-6.1-sol / gpt-6.1-sol");
+    expect(
+      formatModelPair({
+        model: scopedModel,
+        upstream_model: "gpt-6.1-sol",
+        channel_id: "fedcba98-7654-3210-0123-456789abcdef",
+        channel_name: "主渠道",
+      }),
+    ).toBe(`${scopedModel} / gpt-6.1-sol`);
+    expect(
+      formatModelPair(
+        { model: scopedModel, upstream_model: "gpt-6.1-sol" },
+        {
+          channel_id: "01234567-89ab-cdef-0123-456789abcdef",
+          channel_name: "队列渠道",
+        },
+      ),
+    ).toBe("队列渠道/gpt-6.1-sol / gpt-6.1-sol");
+    expect(
+      formatModelPair({
+        model: scopedModel,
+        upstream_model: "gpt-6.1-sol",
+        channel_id: "01234567-89ab-cdef-0123-456789abcdef",
+      }),
+    ).toBe("gpt-6.1-sol / gpt-6.1-sol");
+  });
+
   it("formatErrorTime 相对时间与日期时间", () => {
     const now = new Date("2026-12-05T12:00:00+08:00").getTime();
     const createdAt = now / 1000;

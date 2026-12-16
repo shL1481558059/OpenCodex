@@ -1622,6 +1622,7 @@ public sealed class RecentErrorItemResponse
         double? createdAt,
         string? model,
         string? upstreamModel,
+        string? channelId,
         string? channelName,
         int? statusCode,
         string? error)
@@ -1630,6 +1631,7 @@ public sealed class RecentErrorItemResponse
         CreatedAt = createdAt;
         Model = model;
         UpstreamModel = upstreamModel;
+        ChannelId = channelId;
         ChannelName = channelName;
         StatusCode = statusCode;
         Error = error;
@@ -1647,6 +1649,9 @@ public sealed class RecentErrorItemResponse
     [JsonPropertyName("upstream_model")]
     public string? UpstreamModel { get; }
 
+    [JsonPropertyName("channel_id")]
+    public string? ChannelId { get; }
+
     [JsonPropertyName("channel_name")]
     public string? ChannelName { get; }
 
@@ -1663,6 +1668,7 @@ public sealed class RecentErrorItemResponse
             item.CreatedAt,
             item.Model,
             item.UpstreamModel,
+            item.ChannelId?.ToString(),
             item.ChannelName,
             item.StatusCode,
             item.Error);

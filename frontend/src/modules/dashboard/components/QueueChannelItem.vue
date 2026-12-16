@@ -8,7 +8,7 @@
           :key="queueModelKey(model)"
           class="dashboard-queue__model"
         >
-          <span class="dashboard-queue__model-name">{{ formatModelPair(model) }}</span>
+          <span class="dashboard-queue__model-name">{{ formatModelPair(model, item) }}</span>
           <span class="dashboard-queue__model-count">{{ model.processing_count }}</span>
         </div>
         <div v-if="queueModelOverflowCount(item) > 0" class="dashboard-queue__model-more">
@@ -24,7 +24,7 @@
                 :key="`hidden-${queueModelKey(model)}`"
                 class="dashboard-queue__model dashboard-queue__model--popover"
               >
-                <span class="dashboard-queue__model-name">{{ formatModelPair(model) }}</span>
+                <span class="dashboard-queue__model-name">{{ formatModelPair(model, item) }}</span>
                 <span class="dashboard-queue__model-count">{{ model.processing_count }}</span>
               </div>
             </div>

@@ -5,6 +5,11 @@
  * 页面/组件只负责把服务端数据传进来。
  */
 
+import {
+  formatChannelScopedModel,
+  type ChannelScopedModelInput,
+} from "@/shared/utils/modelDisplay";
+
 const DASHBOARD_TIME_ZONE = "Asia/Shanghai";
 const DASHBOARD_TIME_OFFSET = "+08:00";
 const TIME_ZONE_SUFFIX_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
@@ -55,9 +60,23 @@ export function formatDualCurrency(
   return `¥${formatCurrencyNumber(cny)}/$${formatCurrencyNumber(usd)}`;
 }
 
+/** 入站模型展示文案：渠道作用域标识优先换成渠道名。 */
+export function formatModelName(
+  item: ChannelScopedModelInput | null | undefined,
+): string {
+  return formatChannelScopedModel(item);
+}
+
 /** 「模型 / 上游模型」展示文案。 */
-export function formatModelPair(item: { model?: string | null; upstream_model?: string | null } | null | undefined): string {
-  const model = String(item?.model || "").trim() || "-";
+export function formatModelPair(
+  item: (ChannelScopedModelInput & { upstream_model?: string | null }) | null | undefined,
+  channel?: Pick<ChannelScopedModelInput, "channel_id" | "channel_name"> | null,
+): string {
+  const model = formatModelName({
+    model: item?.model,
+    channel_id: channel?.channel_id ?? item?.channel_id,
+    channel_name: channel?.channel_name ?? item?.channel_name,
+  }) || "-";
   const upstreamModel = String(item?.upstream_model || "").trim() || "-";
   return `${model} / ${upstreamModel}`;
 }

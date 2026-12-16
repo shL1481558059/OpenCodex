@@ -14,7 +14,7 @@
         <el-descriptions :column="isMobile ? 1 : 2" border size="small">
           <el-descriptions-item label="请求ID">{{ detail.request_id || "-" }}</el-descriptions-item>
           <el-descriptions-item label="状态码">{{ detail.status_code || "-" }}</el-descriptions-item>
-          <el-descriptions-item label="模型">{{ detail.model || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="模型">{{ formatModelName(detail) || "-" }}</el-descriptions-item>
           <el-descriptions-item label="上游模型">{{ detail.upstream_model || "-" }}</el-descriptions-item>
           <el-descriptions-item label="渠道">{{ detail.channel_name || "-" }}</el-descriptions-item>
           <el-descriptions-item label="用户">{{ detail.owner_username || "-" }}</el-descriptions-item>
@@ -42,7 +42,7 @@
 </template>
 
 <script setup lang="ts">
-import { formatErrorTime } from "../state/format";
+import { formatErrorTime, formatModelName } from "../state/format";
 import type { LogDetailResponse } from "../types";
 
 /**

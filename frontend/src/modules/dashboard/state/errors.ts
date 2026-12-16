@@ -11,6 +11,7 @@ export function normalizeRecentErrorsPayload(payload: unknown): RecentErrorItem[
       created_at: Number(record.created_at || 0),
       model: String(record.model || "").trim(),
       upstream_model: String(record.upstream_model || "").trim(),
+      channel_id: String(record.channel_id || "").trim(),
       channel_name: String(record.channel_name || "").trim(),
       status_code: statusCode === null || statusCode === undefined ? null : Number(statusCode),
       error: String(record.error || "").trim(),

@@ -148,6 +148,177 @@ public sealed class ObservabilityServiceTests
     }
 
     [Fact]
+    public void ModelDistributionUsesChannelNamesForScopedModels()
+    {
+        var dbPath = Path.Combine(
+            Path.GetTempPath(),
+            "opencodex-api-tests",
+            $"{Guid.NewGuid():N}.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        var backupChannelId = Guid.Parse("44444444-4444-4444-4444-444444444402");
+        var removedChannelId = Guid.Parse("44444444-4444-4444-4444-444444444403");
+        var scopedModel = $"ocxp-channel-{ChannelId401:N}/gpt-6.1-sol";
+        var backupScopedModel = $"ocxp-channel-{backupChannelId:N}/gpt-6.1-sol";
+        var removedScopedModel = $"ocxp-channel-{removedChannelId:N}/gpt-6.1-sol";
+
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            context.Database.Migrate();
+            context.Users.Add(new User
+            {
+                Id = AdminUserId,
+                Username = "admin",
+                PasswordHash = "hash",
+                Role = "superadmin",
+                Enabled = true,
+                CreatedAt = 1,
+                UpdatedAt = 1
+            });
+            context.Channels.AddRange(
+                new Channel
+                {
+                    Id = ChannelId401,
+                    OwnerUserId = AdminUserId,
+                    Position = 0,
+                    Name = "主渠道",
+                    Type = "openai",
+                    BaseUrl = "https://example.com",
+                    ApiKey = "sk-primary",
+                    AuthMode = "config",
+                    HeadersJson = "{}",
+                    TimeoutSeconds = 30,
+                    RetryCount = 0,
+                    Capacity = 1,
+                    CompatJson = "{}",
+                    ModelsJson = "[]",
+                    Enabled = true,
+                    CreatedAt = 1,
+                    UpdatedAt = 1
+                },
+                new Channel
+                {
+                    Id = backupChannelId,
+                    OwnerUserId = AdminUserId,
+                    Position = 1,
+                    Name = "备用渠道",
+                    Type = "openai",
+                    BaseUrl = "https://example.com",
+                    ApiKey = "sk-backup",
+                    AuthMode = "config",
+                    HeadersJson = "{}",
+                    TimeoutSeconds = 30,
+                    RetryCount = 0,
+                    Capacity = 1,
+                    CompatJson = "{}",
+                    ModelsJson = "[]",
+                    Enabled = true,
+                    CreatedAt = 1,
+                    UpdatedAt = 1
+                });
+
+            RequestLog[] logs =
+            [
+                new RequestLog
+                {
+                    Id = Guid.NewGuid(),
+                    RequestId = Guid.NewGuid().ToString(),
+                    CreatedAt = 1,
+                    Model = scopedModel,
+                    ChannelId = ChannelId401,
+                    RequestType = ProxyRequestTypes.Main,
+                    LifecycleStatus = ProxyRequestLifecycleStatus.Success,
+                    StatusCode = 200,
+                    OwnerUserId = AdminUserId
+                },
+                new RequestLog
+                {
+                    Id = Guid.NewGuid(),
+                    RequestId = Guid.NewGuid().ToString(),
+                    CreatedAt = 2,
+                    Model = scopedModel,
+                    ChannelId = ChannelId401,
+                    RequestType = ProxyRequestTypes.Main,
+                    LifecycleStatus = ProxyRequestLifecycleStatus.Success,
+                    StatusCode = 200,
+                    OwnerUserId = AdminUserId
+                },
+                new RequestLog
+                {
+                    Id = Guid.NewGuid(),
+                    RequestId = Guid.NewGuid().ToString(),
+                    CreatedAt = 3,
+                    Model = backupScopedModel,
+                    ChannelId = backupChannelId,
+                    RequestType = ProxyRequestTypes.Main,
+                    LifecycleStatus = ProxyRequestLifecycleStatus.Success,
+                    StatusCode = 200,
+                    OwnerUserId = AdminUserId
+                },
+                new RequestLog
+                {
+                    Id = Guid.NewGuid(),
+                    RequestId = Guid.NewGuid().ToString(),
+                    CreatedAt = 4,
+                    Model = "gpt-6.1-sol",
+                    ChannelId = ChannelId401,
+                    RequestType = ProxyRequestTypes.Main,
+                    LifecycleStatus = ProxyRequestLifecycleStatus.Success,
+                    StatusCode = 200,
+                    OwnerUserId = AdminUserId
+                },
+                new RequestLog
+                {
+                    Id = Guid.NewGuid(),
+                    RequestId = Guid.NewGuid().ToString(),
+                    CreatedAt = 5,
+                    Model = removedScopedModel,
+                    ChannelId = removedChannelId,
+                    RequestType = ProxyRequestTypes.Main,
+                    LifecycleStatus = ProxyRequestLifecycleStatus.Success,
+                    StatusCode = 200,
+                    OwnerUserId = AdminUserId
+                },
+                new RequestLog
+                {
+                    Id = Guid.NewGuid(),
+                    RequestId = Guid.NewGuid().ToString(),
+                    CreatedAt = 6,
+                    Model = scopedModel,
+                    ChannelId = backupChannelId,
+                    RequestType = ProxyRequestTypes.Main,
+                    LifecycleStatus = ProxyRequestLifecycleStatus.Success,
+                    StatusCode = 200,
+                    OwnerUserId = AdminUserId
+                }
+            ];
+            context.RequestLogs.AddRange(logs);
+            context.SaveChanges();
+        }
+
+        var service = CreateService(dbPath);
+        var stats = service.ReadStats(
+            "custom",
+            0,
+            10,
+            new Dictionary<string, object?>());
+        var models = service.ReadStatsModelDistribution(
+            "custom",
+            0,
+            10,
+            new Dictionary<string, object?>());
+
+        Assert.True(stats.Succeeded);
+        Assert.True(models.Succeeded);
+        Assert.Equal(2, stats.Payload!.ModelDistribution.Single(item => item.Model == "主渠道/gpt-6.1-sol").Count);
+        Assert.Equal(1, stats.Payload.ModelDistribution.Single(item => item.Model == "备用渠道/gpt-6.1-sol").Count);
+        Assert.Equal(2, stats.Payload.ModelDistribution.Single(item => item.Model == "gpt-6.1-sol").Count);
+        Assert.Equal(1, stats.Payload.ModelDistribution.Single(item => item.Model == scopedModel).Count);
+        Assert.True(JsonElement.DeepEquals(
+            JsonSerializer.SerializeToElement(stats.Payload.ModelDistribution),
+            JsonSerializer.SerializeToElement(models.Payload)));
+    }
+
+    [Fact]
     public void LogsAndApiKeyFilterOptionsExposeApiKeyName()
     {
         var dbPath = Path.Combine(
@@ -728,6 +899,7 @@ public sealed class ObservabilityServiceTests
         var item = Assert.Single(errors.Payload!);
         Assert.Equal("gpt-5", item.Model);
         Assert.Equal("gpt-5-upstream", item.UpstreamModel);
+        Assert.Equal(ChannelId401.ToString(), item.ChannelId);
         Assert.Equal("错误渠道", item.ChannelName);
     }
 

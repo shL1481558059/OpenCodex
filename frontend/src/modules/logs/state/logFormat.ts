@@ -6,6 +6,7 @@
  */
 
 import { formatUnixSeconds } from "@/shared/utils/datetime";
+import { formatChannelScopedModel } from "@/shared/utils/modelDisplay";
 import type { LogEventRecord, LogStatsSummary } from "../api/logs";
 
 export const REQUEST_TYPE_LABELS: Record<string, string> = {
@@ -85,14 +86,7 @@ export function formatChannelName(row: LogEventRecord | null | undefined): strin
 }
 
 export function formatInboundModel(row: LogEventRecord | null | undefined): string {
-  const model = String(row?.model || "").trim();
-  const match = /^ocxp-channel-([^/]+)\/(.+)$/.exec(model);
-  if (!match) return model;
-  const channelId = String(row?.channel_id || "").trim();
-  const normalizeChannelId = (value: string) => value.replaceAll("-", "").toLowerCase();
-  if (channelId && normalizeChannelId(match[1]) !== normalizeChannelId(channelId)) return model;
-  const channelName = String(row?.channel_name || "").trim();
-  return channelName ? channelName + "/" + match[2] : match[2];
+  return formatChannelScopedModel(row);
 }
 
 export function formatTime(timestamp: unknown): string {

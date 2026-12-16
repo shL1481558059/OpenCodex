@@ -399,6 +399,7 @@ public sealed class ErrorDistributionDto(
 /// <param name="createdAt">创建时间戳。</param>
 /// <param name="model">请求模型。</param>
 /// <param name="upstreamModel">上游模型。</param>
+/// <param name="channelId">渠道标识。</param>
 /// <param name="channelName">渠道名称。</param>
 /// <param name="statusCode">HTTP 状态码。</param>
 /// <param name="error">错误消息。</param>
@@ -407,6 +408,7 @@ public sealed class RecentErrorItemDto(
     double? createdAt,
     string? model,
     string? upstreamModel,
+    Guid? channelId,
     string? channelName,
     int? statusCode,
     string? error)
@@ -430,6 +432,11 @@ public sealed class RecentErrorItemDto(
     /// 获取上游模型。
     /// </summary>
     public string? UpstreamModel { get; } = upstreamModel;
+
+    /// <summary>
+    /// 获取渠道标识。
+    /// </summary>
+    public Guid? ChannelId { get; } = channelId;
 
     /// <summary>
     /// 获取渠道名称。

@@ -1,5 +1,6 @@
 using OpenCodex.Core.Domain;
 using OpenCodex.Core.Errors;
+using OpenCodex.Core.Services.Proxy;
 using OpenCodex.CoreBase.Domain.Proxy;
 using OpenCodex.CoreBase.DTOs;
 using OpenCodex.CoreBase.DTOs.Observability;
@@ -410,21 +411,64 @@ public sealed partial class ObservabilityService
         return rate > 0 ? (double)rate : PricingDefaults.UsdCnyRate;
     }
 
-    private static List<ModelDistributionDto> QueryModelDistribution(
+    private List<ModelDistributionDto> QueryModelDistribution(
         IQueryable<RequestLog> query)
     {
-        return query
-            .GroupBy(log => log.Model == null || log.Model == "" ? "unknown" : log.Model)
+        var grouped = query
+            .GroupBy(log => new
+            {
+                Model = log.Model == null || log.Model == "" ? "unknown" : log.Model,
+                ChannelId = log.ChannelId
+            })
             .Select(group => new
             {
-                Model = group.Key ?? "unknown",
+                Model = group.Key.Model ?? "unknown",
+                ChannelId = group.Key.ChannelId,
                 Count = group.Count()
             })
-            .OrderByDescending(item => item.Count)
-            .Take(20)
-            .ToList()
-            .Select(item => new ModelDistributionDto(item.Model, item.Count))
             .ToList();
+        if (grouped.Count == 0)
+        {
+            return [];
+        }
+
+        var channelNames = ReadChannelNames(
+            grouped
+                .Where(item => item.ChannelId.HasValue)
+                .Select(item => item.ChannelId));
+
+        return grouped
+            .GroupBy(
+                item => FormatModelDistributionLabel(item.Model, item.ChannelId, channelNames),
+                StringComparer.Ordinal)
+            .Select(group => new ModelDistributionDto(
+                group.Key,
+                group.Sum(item => item.Count)))
+            .OrderByDescending(item => item.Count)
+            .ThenBy(item => item.Model, StringComparer.Ordinal)
+            .Take(20)
+            .ToList();
+    }
+
+    private static string FormatModelDistributionLabel(
+        string model,
+        Guid? channelId,
+        IReadOnlyDictionary<Guid, string> channelNames)
+    {
+        if (!ChannelScopedModelId.TryParse(model, out var scopedChannelId, out var scopedModel)
+            || (channelId.HasValue && channelId.Value != scopedChannelId))
+        {
+            return model;
+        }
+
+        if (channelId.HasValue
+            && channelNames.TryGetValue(scopedChannelId, out var channelName)
+            && !string.IsNullOrWhiteSpace(channelName))
+        {
+            return $"{channelName.Trim()}/{scopedModel}";
+        }
+
+        return scopedModel;
     }
 
     private List<ErrorDistributionDto> QueryErrorDistribution(

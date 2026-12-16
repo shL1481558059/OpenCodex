@@ -224,6 +224,7 @@ public sealed partial class ObservabilityService : IObservabilityService
                 log.CreatedAt,
                 log.Model,
                 log.UpstreamModel,
+                log.ChannelId,
                 channelName,
                 log.StatusCode,
                 log.Error);
