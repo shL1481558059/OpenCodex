@@ -682,7 +682,7 @@ public sealed class ProxyControllerTests
     }
 
     [Fact]
-    public async Task Models_CodexClient_DropsInstructionsTemplateAndStaysUnderClientLimit()
+    public async Task Models_CodexClient_KeepsOnlyBaseInstructionsAndStaysUnderClientLimit()
     {
         // 验证可路由目录同时包含自定义模型和官方 GPT 模型时仍低于 Codex 1 MiB 上限。
         // 同一模型的 base_instructions 与 model_messages.instructions_template 同时下发时，
@@ -727,17 +727,164 @@ public sealed class ProxyControllerTests
             Assert.NotEmpty(instructions);
             Assert.DoesNotContain("{{ personality }}", instructions);
 
-            var modelMessages = Assert.IsType<Dictionary<string, object?>>(model["model_messages"]);
+            if (!model.TryGetValue("model_messages", out var modelMessagesValue))
+            {
+                continue;
+            }
+
+            var modelMessages = Assert.IsType<Dictionary<string, object?>>(modelMessagesValue);
+            Assert.NotEmpty(modelMessages);
             Assert.False(modelMessages.ContainsKey("instructions_template"));
+            Assert.False(modelMessages.ContainsKey("instructions_variables"));
         }
 
         // model_messages 可能直接引用共享单例，归一化必须复制而非原地删键。
         Assert.True(CodexModelInstructions.ModelMessages.ContainsKey("instructions_template"));
+        Assert.True(CodexModelInstructions.ModelMessages.ContainsKey("instructions_variables"));
 
         var bytes = JsonSerializer.SerializeToUtf8Bytes(payload);
         Assert.True(
             bytes.Length < 1024 * 1024,
             $"Codex 客户端模型目录上限 1 MiB，当前为 {bytes.Length} 字节。");
+    }
+
+    [Fact]
+    public async Task Models_CodexClient_RemovesInstructionVariablesWithoutTemplate()
+    {
+        static Dictionary<string, object?> ModelMessages(bool includeApprovals) =>
+            includeApprovals
+                ? new Dictionary<string, object?>
+                {
+                    ["approvals"] = new Dictionary<string, object?>(),
+                    ["instructions_variables"] = new Dictionary<string, object?>
+                    {
+                        ["personality_default"] = "unused"
+                    }
+                }
+                : new Dictionary<string, object?>
+                {
+                    ["instructions_variables"] = new Dictionary<string, object?>
+                    {
+                        ["personality_default"] = "unused"
+                    }
+                };
+
+        var catalogModels = new List<Dictionary<string, object?>>
+        {
+            new() { ["slug"] = "gpt-vars-only", ["display_name"] = "Vars only" },
+            new() { ["slug"] = "gpt-with-behavior", ["display_name"] = "With behavior" }
+        };
+        var templateModels = new List<Dictionary<string, object?>>
+        {
+            new()
+            {
+                ["slug"] = "gpt-vars-only",
+                ["display_name"] = "Vars only",
+                ["base_instructions"] = "base instructions",
+                ["model_messages"] = ModelMessages(includeApprovals: false)
+            },
+            new()
+            {
+                ["slug"] = "gpt-with-behavior",
+                ["display_name"] = "With behavior",
+                ["base_instructions"] = "base instructions",
+                ["model_messages"] = ModelMessages(includeApprovals: true)
+            }
+        };
+
+        var controller = CreateController(
+            new StubRequestBodyReader(CreateMessagesPayload(maxTokens: 4096)),
+            new StubProxyEndpointService(),
+            interceptProbeRequests: false,
+            modelCatalog: catalogModels,
+            codexModels: new StubCodexOfficialModelCatalogService(templateModels));
+        controller.HttpContext.Request.QueryString = QueryString.Create("client_version", "0.171.0");
+
+        var action = await controller.Models();
+        var result = Assert.IsType<ObjectResult>(action);
+        var payload = Assert.IsType<Dictionary<string, object?>>(result.Value);
+        var models = Assert.IsType<List<Dictionary<string, object?>>>(payload["models"]);
+
+        var varsOnly = Assert.Single(models, model => "gpt-vars-only".Equals(model["slug"]));
+        Assert.Equal("base instructions", varsOnly["base_instructions"]);
+        Assert.False(varsOnly.ContainsKey("model_messages"));
+
+        var withBehavior = Assert.Single(models, model => "gpt-with-behavior".Equals(model["slug"]));
+        var modelMessages = Assert.IsType<Dictionary<string, object?>>(withBehavior["model_messages"]);
+        Assert.True(modelMessages.ContainsKey("approvals"));
+        Assert.False(modelMessages.ContainsKey("instructions_template"));
+        Assert.False(modelMessages.ContainsKey("instructions_variables"));
+    }
+
+    [Fact]
+    public async Task Models_RegularClient_KeepsOnlyBaseInstructions()
+    {
+        static Dictionary<string, object?> Vars() => new()
+        {
+            ["personality_default"] = "unused"
+        };
+
+        var catalogModels = new List<Dictionary<string, object?>>
+        {
+            new()
+            {
+                ["slug"] = "gpt-base",
+                ["display_name"] = "Base",
+                ["base_instructions"] = "base {{ personality }} instructions",
+                ["model_messages"] = new Dictionary<string, object?>
+                {
+                    ["approvals"] = new Dictionary<string, object?>(),
+                    ["instructions_template"] = "template",
+                    ["instructions_variables"] = Vars()
+                }
+            },
+            new()
+            {
+                ["slug"] = "gpt-template-only",
+                ["display_name"] = "Template only",
+                ["model_messages"] = new Dictionary<string, object?>
+                {
+                    ["instructions_template"] = "template only instructions",
+                    ["instructions_variables"] = Vars()
+                }
+            },
+            new()
+            {
+                ["slug"] = "gpt-vars-only",
+                ["display_name"] = "Vars only",
+                ["base_instructions"] = "base instructions",
+                ["model_messages"] = new Dictionary<string, object?>
+                {
+                    ["instructions_variables"] = Vars()
+                }
+            }
+        };
+
+        var controller = CreateController(
+            new StubRequestBodyReader(CreateMessagesPayload(maxTokens: 4096)),
+            new StubProxyEndpointService(),
+            interceptProbeRequests: false,
+            modelCatalog: catalogModels);
+
+        var action = await controller.Models();
+        var result = Assert.IsType<ObjectResult>(action);
+        var payload = Assert.IsType<Dictionary<string, object?>>(result.Value);
+        var models = Assert.IsType<List<Dictionary<string, object?>>>(payload["models"]);
+
+        var baseModel = Assert.Single(models, model => "gpt-base".Equals(model["slug"]));
+        Assert.Equal("base  instructions", baseModel["base_instructions"]);
+        var baseMessages = Assert.IsType<Dictionary<string, object?>>(baseModel["model_messages"]);
+        Assert.True(baseMessages.ContainsKey("approvals"));
+        Assert.False(baseMessages.ContainsKey("instructions_template"));
+        Assert.False(baseMessages.ContainsKey("instructions_variables"));
+
+        var templateOnly = Assert.Single(models, model => "gpt-template-only".Equals(model["slug"]));
+        Assert.Equal("template only instructions", templateOnly["base_instructions"]);
+        Assert.False(templateOnly.ContainsKey("model_messages"));
+
+        var varsOnly = Assert.Single(models, model => "gpt-vars-only".Equals(model["slug"]));
+        Assert.Equal("base instructions", varsOnly["base_instructions"]);
+        Assert.False(varsOnly.ContainsKey("model_messages"));
     }
 
     private static Dictionary<string, object?> BuildContractModel(string slug, long contextWindow)

@@ -341,6 +341,13 @@ public sealed partial class ModelCatalogService
         string modelKey,
         double now)
     {
+        var previousCatalog = DeserializeObject(model.CatalogJson);
+        var previousCapabilities = DeserializeObject(model.CapabilitiesJson);
+        var normalizedContext = NormalizeContextWindow(
+            SyncCatalogIdentity(request.Catalog, modelKey, request.DisplayName),
+            JsonRequestValue.Object(request.Capabilities),
+            previousCatalog,
+            previousCapabilities);
         model.RequestModel = requestModel;
         model.UpstreamModel = upstreamModel;
         model.ProviderId = providerId;
@@ -356,11 +363,8 @@ public sealed partial class ModelCatalogService
         model.MatchType = matchType;
         model.MatchPattern = matchPatterns[0];
         model.MatchPatternsJson = SerializeMatchPatterns(matchPatterns);
-        model.CatalogJson = SerializeObject(SyncCatalogContextWindow(
-            SyncCatalogIdentity(request.Catalog, modelKey, request.DisplayName),
-            request.Capabilities,
-            DeserializeObject(model.CapabilitiesJson)));
-        model.CapabilitiesJson = SerializeObject(request.Capabilities);
+        model.CatalogJson = SerializeObject(normalizedContext.Catalog);
+        model.CapabilitiesJson = SerializeObject(normalizedContext.Capabilities);
         model.Enabled = request.Enabled;
         model.Source = ModelCatalogSources.Manual;
         model.UpdatedAt = now;

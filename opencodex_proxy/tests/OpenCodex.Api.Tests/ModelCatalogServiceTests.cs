@@ -1456,6 +1456,79 @@ public sealed class ModelCatalogServiceTests
         Assert.Equal(650000L, entry["context_window"]);
     }
 
+    [Fact]
+    public void UpdateModelSyncsChangedCatalogContextWindowIntoCapabilities()
+    {
+        var dbPath = CreateDbPath();
+        var modelId = SeedGlobalModel(
+            dbPath,
+            "gpt-6.3-astra",
+            """{"display_name":"GPT-6.3-Astra","context_window":272000,"max_context_window":950000}""",
+            """{"context_window":950000,"supports_image":true}""");
+
+        var service = CreateService(dbPath);
+        var request = ModelRequest("gpt-6.3-astra", 1m);
+        request.ProviderCode = "test";
+        request.Catalog = new Dictionary<string, object?>
+        {
+            ["display_name"] = "GPT-6.3-Astra",
+            ["context_window"] = 850000L,
+            ["max_context_window"] = 950000L
+        };
+        request.Capabilities = new Dictionary<string, object?>
+        {
+            ["context_window"] = 950000L,
+            ["supports_image"] = true
+        };
+
+        Assert.True(service.UpdateModel(modelId, request).Succeeded);
+
+        using var verify = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}");
+        var stored = verify.ModelInfos.Single(item => item.Id == modelId);
+        using var catalog = JsonDocument.Parse(stored.CatalogJson);
+        using var capabilities = JsonDocument.Parse(stored.CapabilitiesJson);
+        Assert.Equal(850000L, catalog.RootElement.GetProperty("context_window").GetInt64());
+        Assert.Equal(950000L, catalog.RootElement.GetProperty("max_context_window").GetInt64());
+        Assert.Equal(850000L, capabilities.RootElement.GetProperty("context_window").GetInt64());
+        Assert.True(capabilities.RootElement.GetProperty("supports_image").GetBoolean());
+    }
+
+    [Fact]
+    public void CreateModelNormalizesConflictingContextWindowsFromCatalog()
+    {
+        var dbPath = CreateDbPath();
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            context.Database.Migrate();
+            AddProvider(context);
+        }
+
+        var service = CreateService(dbPath);
+        var request = ModelRequest("gpt-create-window", 1m);
+        request.ProviderCode = "test";
+        request.Catalog = new Dictionary<string, object?>
+        {
+            ["context_window"] = 950000L,
+            ["max_context_window"] = 1000000L
+        };
+        request.Capabilities = new Dictionary<string, object?>
+        {
+            ["context_window"] = 272000L,
+            ["supports_image"] = true
+        };
+
+        Assert.True(service.CreateModel(request).Succeeded);
+
+        using var verify = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}");
+        var stored = verify.ModelInfos.Single(item => item.ModelKey == "gpt-create-window");
+        using var catalog = JsonDocument.Parse(stored.CatalogJson);
+        using var capabilities = JsonDocument.Parse(stored.CapabilitiesJson);
+        Assert.Equal(950000L, catalog.RootElement.GetProperty("context_window").GetInt64());
+        Assert.Equal(1000000L, catalog.RootElement.GetProperty("max_context_window").GetInt64());
+        Assert.Equal(950000L, capabilities.RootElement.GetProperty("context_window").GetInt64());
+        Assert.True(capabilities.RootElement.GetProperty("supports_image").GetBoolean());
+    }
+
     [Theory]
     [InlineData(272000L, 650000L)]
     [InlineData(990000L, 1000000L)]
@@ -1536,6 +1609,13 @@ public sealed class ModelCatalogServiceTests
 
         Assert.True(service.UpdateModel(modelId, request).Succeeded);
 
+        using (var verify = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            var stored = verify.ModelInfos.Single(item => item.Id == modelId);
+            using var capabilities = JsonDocument.Parse(stored.CapabilitiesJson);
+            Assert.Equal(1050000L, capabilities.RootElement.GetProperty("context_window").GetInt64());
+        }
+
         var entry = Assert.Single(service.BuildProxyModelCatalog(
             [new ProxyModelCapabilityDto("gpt-5.5", false, null, "", "gpt-5.5")]));
         Assert.Equal(1050000L, entry["context_window"]);
@@ -1598,7 +1678,243 @@ public sealed class ModelCatalogServiceTests
         using var verify = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}");
         var stored = verify.ChannelModelInfos.Single(item => item.ChannelId == channelId);
         using var catalog = JsonDocument.Parse(stored.CatalogJson);
+        using var capabilities = JsonDocument.Parse(stored.CapabilitiesJson);
         Assert.Equal(650000L, catalog.RootElement.GetProperty("context_window").GetInt64());
+        Assert.Equal(650000L, capabilities.RootElement.GetProperty("context_window").GetInt64());
+    }
+
+    [Fact]
+    public void UpsertChannelModelInfoSyncsChangedCatalogContextWindowIntoCapabilities()
+    {
+        var dbPath = CreateDbPath();
+        var channelId = Guid.NewGuid();
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            context.Database.Migrate();
+            var provider = AddProvider(context);
+            AddChannel(context, channelId, "test-channel", "upstream-model");
+            context.ChannelModelInfos.Add(new ChannelModelInfo
+            {
+                Id = Guid.NewGuid(),
+                ChannelId = channelId,
+                RequestModel = "request-model",
+                UpstreamModel = "upstream-model",
+                ProviderId = provider.Id,
+                ModelKey = "channel-model",
+                DisplayName = "Channel Model",
+                MatchType = ModelMatchTypes.Exact,
+                MatchPattern = "request-model",
+                CatalogJson = """{"context_window":272000}""",
+                CapabilitiesJson = """{"context_window":950000,"supports_image":true}""",
+                Enabled = true,
+                Source = "test",
+                CreatedAt = 1,
+                UpdatedAt = 1
+            });
+            context.SaveChanges();
+        }
+
+        var service = CreateService(dbPath);
+        var saved = service.UpsertChannelModelInfo(channelId, new ChannelModelInfoUpsertRequest
+        {
+            RequestModel = "request-model",
+            UpstreamModel = "upstream-model",
+            ProviderCode = "test",
+            ModelKey = "channel-model",
+            DisplayName = "Channel Model",
+            MatchType = ModelMatchTypes.Exact,
+            MatchPattern = "request-model",
+            Catalog = new Dictionary<string, object?> { ["context_window"] = 850000L },
+            Capabilities = new Dictionary<string, object?>
+            {
+                ["context_window"] = 950000L,
+                ["supports_image"] = true
+            }
+        });
+
+        Assert.True(saved.Succeeded);
+        using var verify = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}");
+        var stored = verify.ChannelModelInfos.Single(item => item.ChannelId == channelId);
+        using var catalog = JsonDocument.Parse(stored.CatalogJson);
+        using var capabilities = JsonDocument.Parse(stored.CapabilitiesJson);
+        Assert.Equal(850000L, catalog.RootElement.GetProperty("context_window").GetInt64());
+        Assert.Equal(850000L, capabilities.RootElement.GetProperty("context_window").GetInt64());
+        Assert.True(capabilities.RootElement.GetProperty("supports_image").GetBoolean());
+    }
+
+    [Fact]
+    public void ImportModelCatalogSyncsCapabilitiesContextWindowIntoCatalog()
+    {
+        var dbPath = CreateDbPath();
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            context.Database.Migrate();
+            var provider = AddProvider(context);
+            var model = AddModel(
+                context,
+                provider.Id,
+                "existing",
+                ModelMatchTypes.Exact,
+                "existing",
+                1m);
+            model.DisplayName = "existing";
+            model.CatalogJson = """{"context_window":272000}""";
+            model.CapabilitiesJson = """{"context_window":272000}""";
+            context.SaveChanges();
+        }
+
+        var service = CreateService(dbPath);
+        var document = ImportPayload();
+        document.Models[0].DisplayName = "existing";
+        document.Models[0].Catalog = new Dictionary<string, object?>
+        {
+            ["context_window"] = 272000L
+        };
+        document.Models[0].Capabilities = new Dictionary<string, object?>
+        {
+            ["context_window"] = 650000L
+        };
+
+        var dryRun = service.ImportModelCatalog(document, dryRun: true);
+        Assert.True(dryRun.Succeeded);
+        Assert.Equal(1, dryRun.Payload!.Models.Updated);
+
+        var imported = service.ImportModelCatalog(document, dryRun: false);
+        Assert.True(imported.Succeeded);
+
+        using var verify = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}");
+        var stored = verify.ModelInfos.Single(item => item.ModelKey == "existing");
+        using var catalog = JsonDocument.Parse(stored.CatalogJson);
+        using var capabilities = JsonDocument.Parse(stored.CapabilitiesJson);
+        Assert.Equal(650000L, catalog.RootElement.GetProperty("context_window").GetInt64());
+        Assert.Equal(650000L, capabilities.RootElement.GetProperty("context_window").GetInt64());
+    }
+
+    [Fact]
+    public void ImportModelCatalogRepairsStoredDivergenceFromCatalogInDryRunAndWrite()
+    {
+        var dbPath = CreateDbPath();
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            context.Database.Migrate();
+            var provider = AddProvider(context);
+            var model = AddModel(
+                context,
+                provider.Id,
+                "existing",
+                ModelMatchTypes.Exact,
+                "existing",
+                1m);
+            model.DisplayName = "existing";
+            model.CatalogJson = """{"context_window":272000}""";
+            model.CapabilitiesJson = """{"context_window":950000}""";
+            context.SaveChanges();
+        }
+
+        var service = CreateService(dbPath);
+        var document = ImportPayload();
+        document.Models[0].DisplayName = "existing";
+        document.Models[0].Catalog = new Dictionary<string, object?>
+        {
+            ["context_window"] = 272000L
+        };
+        document.Models[0].Capabilities = new Dictionary<string, object?>
+        {
+            ["context_window"] = 950000L
+        };
+
+        var dryRun = service.ImportModelCatalog(document, dryRun: true);
+        Assert.True(dryRun.Succeeded);
+        Assert.Equal(1, dryRun.Payload!.Models.Updated);
+        Assert.Equal(0, dryRun.Payload.Models.Unchanged);
+
+        var imported = service.ImportModelCatalog(document, dryRun: false);
+        Assert.True(imported.Succeeded);
+
+        using var verify = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}");
+        var stored = verify.ModelInfos.Single(item => item.ModelKey == "existing");
+        using var catalog = JsonDocument.Parse(stored.CatalogJson);
+        using var capabilities = JsonDocument.Parse(stored.CapabilitiesJson);
+        Assert.Equal(272000L, catalog.RootElement.GetProperty("context_window").GetInt64());
+        Assert.Equal(272000L, capabilities.RootElement.GetProperty("context_window").GetInt64());
+    }
+
+    [Fact]
+    public void RepairStoredContextWindowsAlignsDivergedRowsToCatalog()
+    {
+        var dbPath = CreateDbPath();
+        var channelId = Guid.NewGuid();
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            context.Database.Migrate();
+            var provider = AddProvider(context);
+            var globalModel = AddModel(
+                context,
+                provider.Id,
+                "diverged-global",
+                ModelMatchTypes.Exact,
+                "diverged-global",
+                1m);
+            globalModel.CatalogJson =
+                """{"context_window":272000,"max_context_window":872000}""";
+            globalModel.CapabilitiesJson =
+                """{"context_window":950000,"supports_image":true}""";
+            var singleSideModel = AddModel(
+                context,
+                provider.Id,
+                "single-side",
+                ModelMatchTypes.Exact,
+                "single-side",
+                1m);
+            singleSideModel.CatalogJson = """{"display_name":"Keep"}""";
+            singleSideModel.CapabilitiesJson = """{"context_window":950000}""";
+
+            AddChannel(context, channelId, "test-channel", "upstream-model");
+            var channelModel = AddChannelModel(
+                context,
+                channelId,
+                provider.Id,
+                "upstream-model",
+                "channel-model",
+                ModelMatchTypes.Exact,
+                "request-model",
+                1m);
+            channelModel.CatalogJson = """{"context_window":272000}""";
+            channelModel.CapabilitiesJson =
+                """{"context_window":950000,"supports_image":false}""";
+            context.SaveChanges();
+        }
+
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            Assert.Equal(2, ModelCatalogService.RepairStoredContextWindows(context));
+        }
+
+        using (var verify = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            Assert.Equal(0, ModelCatalogService.RepairStoredContextWindows(verify));
+
+            var globalModel = verify.ModelInfos.Single(item => item.ModelKey == "diverged-global");
+            using var globalCatalog = JsonDocument.Parse(globalModel.CatalogJson);
+            using var globalCapabilities = JsonDocument.Parse(globalModel.CapabilitiesJson);
+            Assert.Equal(272000L, globalCatalog.RootElement.GetProperty("context_window").GetInt64());
+            Assert.Equal(872000L, globalCatalog.RootElement.GetProperty("max_context_window").GetInt64());
+            Assert.Equal(272000L, globalCapabilities.RootElement.GetProperty("context_window").GetInt64());
+            Assert.True(globalCapabilities.RootElement.GetProperty("supports_image").GetBoolean());
+            Assert.Equal(1, globalModel.UpdatedAt);
+
+            var singleSideModel = verify.ModelInfos.Single(item => item.ModelKey == "single-side");
+            Assert.Equal("""{"display_name":"Keep"}""", singleSideModel.CatalogJson);
+            Assert.Equal("""{"context_window":950000}""", singleSideModel.CapabilitiesJson);
+
+            var channelModel = verify.ChannelModelInfos.Single(item => item.ChannelId == channelId);
+            using var channelCatalog = JsonDocument.Parse(channelModel.CatalogJson);
+            using var channelCapabilities = JsonDocument.Parse(channelModel.CapabilitiesJson);
+            Assert.Equal(272000L, channelCatalog.RootElement.GetProperty("context_window").GetInt64());
+            Assert.Equal(272000L, channelCapabilities.RootElement.GetProperty("context_window").GetInt64());
+            Assert.False(channelCapabilities.RootElement.GetProperty("supports_image").GetBoolean());
+            Assert.Equal(1, channelModel.UpdatedAt);
+        }
     }
 
     private static Guid SeedGlobalModel(

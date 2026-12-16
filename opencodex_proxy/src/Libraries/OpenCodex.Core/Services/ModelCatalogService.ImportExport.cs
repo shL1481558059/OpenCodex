@@ -353,12 +353,12 @@ public sealed partial class ModelCatalogService
                         $"provider_code '{transfer.ProviderCode}' is not found in the import document");
                 }
 
-                var model = _models.Table
+                var existingModel = _models.Table
                     .AsEnumerable()
                     .FirstOrDefault(item => item.Scope == ModelInfoScopes.Global
                         && item.ChannelId == null
-                        && string.Equals(item.ModelKey, modelKey, StringComparison.OrdinalIgnoreCase))
-                    ?? new ModelInfo
+                        && string.Equals(item.ModelKey, modelKey, StringComparison.OrdinalIgnoreCase));
+                var model = existingModel ?? new ModelInfo
                     {
                         Scope = ModelInfoScopes.Global,
                         ChannelId = null,
@@ -379,9 +379,12 @@ public sealed partial class ModelCatalogService
                 model.MatchType = matchType;
                 model.MatchPattern = matchPatterns[0];
                 model.MatchPatternsJson = SerializeMatchPatterns(matchPatterns);
-                model.CatalogJson = SerializeObject(SyncCatalogIdentity(
-                     JsonRequestValue.Object(transfer.Catalog), modelKey, transfer.DisplayName));
-                model.CapabilitiesJson = SerializeObject(JsonRequestValue.Object(transfer.Capabilities));
+                var normalizedContext = NormalizeImportedContextWindow(
+                    transfer,
+                    modelKey,
+                    existingModel);
+                model.CatalogJson = SerializeObject(normalizedContext.Catalog);
+                model.CapabilitiesJson = SerializeObject(normalizedContext.Capabilities);
                 // 保留本地启用状态仅作用于已有模型，新模型采用导入值。
                 var isNewModel = model.CreatedAt == now;
                 if (isNewModel || !options.PreserveLocalEnabled)
@@ -682,6 +685,25 @@ public sealed partial class ModelCatalogService
     }
 
     /// <summary>
+    /// 导入和同步与手工写入共用上下文窗口归一化；新模型按创建处理，已有模型比较原 JSON。
+    /// </summary>
+    private static (Dictionary<string, object?> Catalog, Dictionary<string, object?> Capabilities)
+        NormalizeImportedContextWindow(
+            ModelCatalogModelTransfer transfer,
+            string modelKey,
+            ModelInfo? existing)
+    {
+        return NormalizeContextWindow(
+            SyncCatalogIdentity(
+                JsonRequestValue.Object(transfer.Catalog),
+                modelKey,
+                transfer.DisplayName),
+            JsonRequestValue.Object(transfer.Capabilities),
+            existing is null ? null : DeserializeObject(existing.CatalogJson),
+            existing is null ? null : DeserializeObject(existing.CapabilitiesJson));
+    }
+
+    /// <summary>
     /// 按规范化后的模型字段和全局定价判断变更，增量跳过由调用方处理。
     /// </summary>
     private static bool ModelUnchanged(
@@ -697,6 +719,10 @@ public sealed partial class ModelCatalogService
             transfer.MatchPattern,
             model.ModelKey,
             transferMatchType);
+        var normalizedContext = NormalizeImportedContextWindow(
+            transfer,
+            model.ModelKey,
+            model);
         if (model.ProviderId != providerId
             || model.DisplayName != DisplayName(transfer.DisplayName, model.ModelKey)
             || model.Description != Normalize(transfer.Description)
@@ -704,9 +730,8 @@ public sealed partial class ModelCatalogService
             || model.MatchPattern != transferMatchPatterns[0]
             || !ReadMatchPatterns(model.MatchPatternsJson, model.MatchPattern)
                 .SequenceEqual(transferMatchPatterns, StringComparer.OrdinalIgnoreCase)
-            || model.CatalogJson != SerializeObject(SyncCatalogIdentity(
-                JsonRequestValue.Object(transfer.Catalog), model.ModelKey, transfer.DisplayName))
-            || model.CapabilitiesJson != SerializeObject(JsonRequestValue.Object(transfer.Capabilities))
+            || model.CatalogJson != SerializeObject(normalizedContext.Catalog)
+            || model.CapabilitiesJson != SerializeObject(normalizedContext.Capabilities)
             || model.Enabled != transfer.Enabled)
         {
             return false;

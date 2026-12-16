@@ -105,3 +105,68 @@ test("渠道能力窗口优先于全局 Catalog，原样保存不扩大窗口", 
   assert.equal(payload.catalog.context_window, 650000);
   assert.equal(payload.catalog.max_context_window, 872000);
 });
+
+test("表单修改上下文窗口时同时写入 Catalog，修复历史分叉", () => {
+  const diverged = {
+    ...model,
+    catalog: { ...model.catalog, context_window: 272000 },
+    capabilities: { ...model.capabilities, context_window: 950000 }
+  };
+  const draft = createModelEditorDraft(diverged);
+
+  assert.equal(draft.capabilities.context_window, 272000);
+  draft.capabilities.context_window = 950000;
+
+  const payload = buildModelEditorPayload(draft, modelCatalogText(diverged));
+  assert.equal(payload.capabilities.context_window, 950000);
+  assert.equal(payload.catalog.context_window, 950000);
+  assert.equal(payload.catalog.max_context_window, 872000);
+});
+
+test("只编辑 Catalog JSON 时不用表单旧窗口覆盖", () => {
+  const draft = createModelEditorDraft(model);
+  const editedCatalog = JSON.stringify({
+    context_window: 750000,
+    max_context_window: 872000
+  });
+
+  const payload = buildModelEditorPayload(draft, editedCatalog);
+
+  assert.equal(payload.capabilities.context_window, 1000000);
+  assert.equal(payload.catalog.context_window, 750000);
+  assert.equal(payload.catalog.max_context_window, 872000);
+});
+
+test("清空上下文窗口时保留 Catalog 原值", () => {
+  for (const value of [null, 0]) {
+    const draft = createModelEditorDraft(model);
+    draft.capabilities.context_window = value;
+
+    const payload = buildModelEditorPayload(draft, modelCatalogText(model));
+
+    assert.equal(payload.capabilities.context_window, 0);
+    assert.equal(payload.catalog.context_window, 1000000);
+  }
+});
+
+test("渠道模型修改上下文窗口同样同步 Catalog", () => {
+  const divergedRow = {
+    request_model: "gpt-6.1-sol",
+    upstream_model: "upstream-sol",
+    override_model: {
+      ...model,
+      id: "override-1",
+      catalog: { ...model.catalog, context_window: 272000 },
+      capabilities: { ...model.capabilities, context_window: 950000 }
+    }
+  };
+  const effective = effectiveChannelModel(divergedRow);
+  const draft = createChannelModelEditorDraft(divergedRow);
+
+  assert.equal(draft.capabilities.context_window, 272000);
+  draft.capabilities.context_window = 950000;
+
+  const payload = buildModelEditorPayload(draft, modelCatalogText(effective), true);
+  assert.equal(payload.capabilities.context_window, 950000);
+  assert.equal(payload.catalog.context_window, 950000);
+});

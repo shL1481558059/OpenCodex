@@ -45,6 +45,9 @@ export function normalizeModelPricing(pricing) {
 export function createModelEditorDraft(model = null, providerCode = "") {
   const patterns = modelMatchPatterns(model);
   const capabilities = clone(model?.capabilities || {});
+  const contextWindow = Number(
+    model?.catalog?.context_window || capabilities.context_window || (model ? 0 : 128000)
+  );
   return {
     id: model?.id || null,
     provider_code: model?.provider_code || providerCode,
@@ -58,8 +61,9 @@ export function createModelEditorDraft(model = null, providerCode = "") {
     capabilities: {
       ...capabilities,
       supports_image: capabilities.supports_image === true,
-      context_window: Number(model?.catalog?.context_window || capabilities.context_window || (model ? 0 : 128000))
+      context_window: contextWindow
     },
+    context_window_baseline: contextWindow,
     agent_simulation: capabilities.v2_agent_simulation === true ? "enabled" : "disabled",
     pricing: normalizeModelPricing(model?.pricing)
   };
@@ -133,7 +137,18 @@ export function buildModelEditorPayload(draft, catalogText, channel = false) {
   const patterns = normalizeModelMatchPatterns(draft.match_type === "exact"
     ? draft.match_patterns : draft.match_pattern);
   const capabilities = clone(draft.capabilities);
+  const requestedContextWindow = Number(capabilities.context_window);
   capabilities.context_window = Number(capabilities.context_window || 0);
+  const baselineContextWindow = draft.context_window_baseline === undefined
+    ? Number(catalog.context_window)
+    : Number(draft.context_window_baseline);
+  if (
+    Number.isFinite(requestedContextWindow)
+    && requestedContextWindow > 0
+    && (!Number.isFinite(baselineContextWindow) || requestedContextWindow !== baselineContextWindow)
+  ) {
+    catalog.context_window = requestedContextWindow;
+  }
   if (channel && draft.agent_simulation === "inherit") {
     delete capabilities.v2_agent_simulation;
   } else {

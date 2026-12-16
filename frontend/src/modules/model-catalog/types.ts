@@ -53,6 +53,8 @@ export interface ModelEditorDraft {
     supports_image: boolean;
     context_window: number | null;
   };
+  /** 打开编辑器时的上下文窗口；只用于判断表单是否改动，不随接口提交。 */
+  context_window_baseline: number;
   agent_simulation: string;
   pricing: ModelEditorPricingDraft;
   request_model?: string;

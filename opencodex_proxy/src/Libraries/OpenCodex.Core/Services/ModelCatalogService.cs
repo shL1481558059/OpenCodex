@@ -17,6 +17,8 @@ namespace OpenCodex.Core.Services;
 /// </summary>
 public sealed partial class ModelCatalogService : IModelCatalogService
 {
+    private const string ContextWindowKey = "context_window";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -204,40 +206,113 @@ public sealed partial class ModelCatalogService : IModelCatalogService
     }
 
     /// <summary>
-    /// 管理台只编辑 capabilities.context_window，而目录解析时 CatalogJson 优先，
-    /// 会出现「输入框改了却不生效」。这里仅在输入框确实被改动时把值同步进 CatalogJson；
-    /// 未改动时保留 CatalogJson 原值，避免用陈旧的 capabilities 覆盖同步得到的目录值
-    /// （例如 gpt-5.5 的 1050000 被降回 272000）。
+    /// Catalog 与 capabilities 保存同一上下文窗口。按前后变化判断编辑来源：
+    /// 仅 Catalog 改变时 Catalog 胜出，仅 capabilities 改变时兼容旧客户端以 capabilities 胜出；
+    /// 两边同时改变时 Catalog 胜出，历史分叉且两边都未改变时也以 Catalog 为准。
     /// </summary>
-    /// <summary>
-    /// 能力的上下文长度发生有效变化时同步目录，保留既有显式目录长度规则。
-    /// </summary>
-    private static Dictionary<string, object?> SyncCatalogContextWindow(
-        IReadOnlyDictionary<string, object?> catalog,
-        IReadOnlyDictionary<string, object?> capabilities,
-        IReadOnlyDictionary<string, object?>? previousCapabilities = null)
+    private static (Dictionary<string, object?> Catalog, Dictionary<string, object?> Capabilities)
+        NormalizeContextWindow(
+            IReadOnlyDictionary<string, object?> catalog,
+            IReadOnlyDictionary<string, object?> capabilities,
+            IReadOnlyDictionary<string, object?>? previousCatalog = null,
+            IReadOnlyDictionary<string, object?>? previousCapabilities = null)
     {
-        var merged = CloneDictionary(catalog);
-        if (ReadPositiveLong(capabilities, "context_window") is not { } contextWindow)
+        var normalizedCatalog = CloneDictionary(catalog);
+        var normalizedCapabilities = CloneDictionary(capabilities);
+        var catalogWindow = ReadPositiveLong(normalizedCatalog, ContextWindowKey);
+        var capabilityWindow = ReadPositiveLong(normalizedCapabilities, ContextWindowKey);
+        var previousCatalogWindow = previousCatalog is null
+            ? null
+            : ReadPositiveLong(previousCatalog, ContextWindowKey);
+        var previousCapabilityWindow = previousCapabilities is null
+            ? null
+            : ReadPositiveLong(previousCapabilities, ContextWindowKey);
+        var catalogChanged = catalogWindow != previousCatalogWindow;
+        var capabilitiesChanged = capabilityWindow != previousCapabilityWindow;
+
+        var authoritativeWindow = catalogChanged && !capabilitiesChanged
+            ? catalogWindow
+            : capabilitiesChanged && !catalogChanged
+                ? capabilityWindow
+                : catalogChanged && capabilitiesChanged
+                    ? catalogWindow ?? capabilityWindow
+                    : catalogWindow is not null && capabilityWindow is not null
+                        ? catalogWindow
+                        : catalogWindow ?? capabilityWindow;
+
+        if (authoritativeWindow is not { } contextWindow)
         {
-            return merged;
+            return (normalizedCatalog, normalizedCapabilities);
         }
 
-        if (previousCapabilities is null)
+        if (catalogWindow != contextWindow)
         {
-            // 新建模型：Catalog 未显式给出上下文窗口时用输入框的值补齐。
-            if (ReadPositiveLong(merged, "context_window") is not null)
+            normalizedCatalog[ContextWindowKey] = contextWindow;
+        }
+
+        if (capabilityWindow != contextWindow)
+        {
+            normalizedCapabilities[ContextWindowKey] = contextWindow;
+        }
+
+        return (normalizedCatalog, normalizedCapabilities);
+    }
+
+    /// <summary>
+    /// 启动迁移后修复历史分叉，只处理 Catalog 与 capabilities 都有有效正数且不同的行。
+    /// Catalog 是运行时优先读取的权威值，同步 capabilities 时保留其他 JSON 字段。
+    /// </summary>
+    public static int RepairStoredContextWindows(IOpenCodexDbContext dbContext)
+    {
+        static bool TryRepair(
+            string catalogJson,
+            string capabilitiesJson,
+            out string normalizedCapabilitiesJson)
+        {
+            normalizedCapabilitiesJson = capabilitiesJson;
+            var catalog = DeserializeObject(catalogJson);
+            var capabilities = DeserializeObject(capabilitiesJson);
+            if (ReadPositiveLong(catalog, ContextWindowKey) is not { } catalogWindow
+                || ReadPositiveLong(capabilities, ContextWindowKey) is not { } capabilityWindow
+                || catalogWindow == capabilityWindow)
             {
-                return merged;
+                return false;
+            }
+
+            var normalized = NormalizeContextWindow(
+                catalog,
+                capabilities,
+                catalog,
+                capabilities);
+            normalizedCapabilitiesJson = SerializeObject(normalized.Capabilities);
+            return true;
+        }
+
+        var repaired = 0;
+        foreach (var model in dbContext.ModelInfos.ToList())
+        {
+            if (TryRepair(model.CatalogJson, model.CapabilitiesJson, out var normalizedCapabilitiesJson))
+            {
+                model.CapabilitiesJson = normalizedCapabilitiesJson;
+                repaired++;
             }
         }
-        else if (ReadPositiveLong(previousCapabilities, "context_window") == contextWindow)
+
+        foreach (var model in dbContext.ChannelModelInfos.ToList())
         {
-            return merged;
+            if (TryRepair(model.CatalogJson, model.CapabilitiesJson, out var normalizedCapabilitiesJson))
+            {
+                model.CapabilitiesJson = normalizedCapabilitiesJson;
+                repaired++;
+            }
         }
 
-        merged["context_window"] = contextWindow;
-        return merged;
+        if (repaired > 0)
+        {
+            dbContext.SaveChanges();
+        }
+
+        return repaired;
     }
 
     private static string NormalizeRequired(string? value, string field)

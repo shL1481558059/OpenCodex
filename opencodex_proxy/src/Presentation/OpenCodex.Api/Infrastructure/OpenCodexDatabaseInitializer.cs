@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OpenCodex.Data;
+using OpenCodex.Core.Services;
 using OpenCodex.CoreBase.Data;
 
 namespace OpenCodex.Api.Infrastructure;
@@ -12,5 +13,6 @@ public static class OpenCodexDatabaseInitializer
         var serviceProvider = scope.ServiceProvider;
         var context = serviceProvider.GetRequiredService<IOpenCodexDbContext>();
         context.Database.Migrate();
+        ModelCatalogService.RepairStoredContextWindows(context);
     }
 }

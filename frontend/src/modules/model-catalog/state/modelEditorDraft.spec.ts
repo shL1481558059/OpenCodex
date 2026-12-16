@@ -25,6 +25,7 @@ describe("modelEditorDraft 已归一化的能力字段", () => {
     const source = model({ context_window: "10", extension: { keys: ["value"] } }, { context_window: "20" });
     const draft = createEditorDraft(source);
     expect(draft.capabilities.context_window).toBe(20);
+    expect(draft.context_window_baseline).toBe(20);
     expect(draft.capabilities.extension).toEqual({ keys: ["value"] });
     expect(draft.capabilities.extension).not.toBe(source.capabilities.extension);
   });

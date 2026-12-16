@@ -147,6 +147,9 @@ public sealed partial class ModelCatalogService
                 request.MatchPattern,
                 modelKey,
                 matchType);
+            var normalizedContext = NormalizeContextWindow(
+                SyncCatalogIdentity(request.Catalog, modelKey, request.DisplayName),
+                JsonRequestValue.Object(request.Capabilities));
             var model = new ModelInfo
             {
                 Scope = scope,
@@ -158,10 +161,8 @@ public sealed partial class ModelCatalogService
                 MatchType = matchType,
                 MatchPattern = matchPatterns[0],
                 MatchPatternsJson = SerializeMatchPatterns(matchPatterns),
-                CatalogJson = SerializeObject(SyncCatalogContextWindow(
-                    SyncCatalogIdentity(request.Catalog, modelKey, request.DisplayName),
-                    request.Capabilities)),
-                CapabilitiesJson = SerializeObject(request.Capabilities),
+                CatalogJson = SerializeObject(normalizedContext.Catalog),
+                CapabilitiesJson = SerializeObject(normalizedContext.Capabilities),
                 Enabled = request.Enabled,
                 Source = ModelCatalogSources.Manual,
                 CreatedAt = now,
@@ -213,6 +214,13 @@ public sealed partial class ModelCatalogService
                 request.MatchPattern,
                 modelKey,
                 matchType);
+            var previousCatalog = DeserializeObject(model.CatalogJson);
+            var previousCapabilities = DeserializeObject(model.CapabilitiesJson);
+            var normalizedContext = NormalizeContextWindow(
+                SyncCatalogIdentity(request.Catalog, modelKey, request.DisplayName),
+                JsonRequestValue.Object(request.Capabilities),
+                previousCatalog,
+                previousCapabilities);
             model.Scope = scope;
             model.ProviderId = provider.Id;
             model.ChannelId = channelId;
@@ -222,11 +230,8 @@ public sealed partial class ModelCatalogService
             model.MatchType = matchType;
             model.MatchPattern = matchPatterns[0];
             model.MatchPatternsJson = SerializeMatchPatterns(matchPatterns);
-            model.CatalogJson = SerializeObject(SyncCatalogContextWindow(
-                SyncCatalogIdentity(request.Catalog, modelKey, request.DisplayName),
-                request.Capabilities,
-                DeserializeObject(model.CapabilitiesJson)));
-            model.CapabilitiesJson = SerializeObject(request.Capabilities);
+            model.CatalogJson = SerializeObject(normalizedContext.Catalog);
+            model.CapabilitiesJson = SerializeObject(normalizedContext.Capabilities);
             model.Enabled = request.Enabled;
             model.Source = ModelCatalogSources.Manual;
             model.UpdatedAt = now;
