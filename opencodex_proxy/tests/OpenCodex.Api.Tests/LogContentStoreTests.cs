@@ -520,8 +520,136 @@ public sealed class LogContentStoreTests
         }
     }
 
+    [PostgresTheory]
+    [InlineData("LogContentBlocks")]
+    [InlineData("LogContentManifests")]
+    public async Task Write_ConcurrentMultiSlotContent_RecoversUniqueKeyRace(string tableName)
+    {
+        var connectionString = Environment.GetEnvironmentVariable("OPENCODEX_TEST_POSTGRES_CONNECTION")!;
+        var schema = $"log_content_multislot_race_{Guid.NewGuid():N}";
+        await using (var admin = new NpgsqlConnection(connectionString))
+        {
+            await admin.OpenAsync();
+            await using var createSchema = admin.CreateCommand();
+            createSchema.CommandText = $"CREATE SCHEMA \"{schema}\"";
+            await createSchema.ExecuteNonQueryAsync();
+        }
+
+        var scopedConnectionString = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            SearchPath = schema
+        }.ConnectionString;
+        var spoolDirectory = Path.Combine(Path.GetTempPath(), "opencodex-content-multislot-race", schema);
+        try
+        {
+            using (var bootstrap = OpenCodexDbContextFactory.Create("postgres", scopedConnectionString))
+            {
+                bootstrap.Database.Migrate();
+            }
+
+            const int concurrentWrites = 8;
+            RequestLogContentSlot[] slots =
+            [
+                RequestLogContentSlot.RequestHeaders,
+                RequestLogContentSlot.RequestBody,
+                RequestLogContentSlot.UpstreamRequestBody,
+                RequestLogContentSlot.UpstreamResponseBody,
+                RequestLogContentSlot.ResponseBody
+            ];
+            var commonPrefixes = slots
+                .Select((_, index) => DeterministicText(1200 + index, 24 * 1024))
+                .ToArray();
+            var valuesByWorker = Enumerable.Range(0, concurrentWrites)
+                .Select(worker => slots.ToDictionary(
+                    slot => slot,
+                    slot =>
+                    {
+                        var slotIndex = Array.IndexOf(slots, slot);
+                        var suffix = tableName == "LogContentBlocks"
+                            ? $"writer-{worker:D2}:{DeterministicText(3000 + worker * slots.Length + slotIndex, 8 * 1024)}"
+                            : $"shared-{DeterministicText(4000 + slotIndex, 8 * 1024)}";
+                        return $"{commonPrefixes[slotIndex]}:{suffix}";
+                    }))
+                .ToArray();
+            var logIds = new List<Guid>(concurrentWrites);
+            using var spool = new ProxyAuditSpool(new()
+            {
+                Directory = spoolDirectory,
+                MemoryThresholdBytes = 0
+            });
+            using (var seed = OpenCodexDbContextFactory.Create("postgres", scopedConnectionString))
+            {
+                for (var index = 0; index < concurrentWrites; index++)
+                {
+                    logIds.Add(AddLog(seed, $"multi-slot-race-{schema}-{index}"));
+                }
+
+                if (tableName == "LogContentManifests")
+                {
+                    var blocks = new Dictionary<string, LogContentBlock>(StringComparer.Ordinal);
+                    foreach (var slot in slots)
+                    {
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(valuesByWorker[0][slot]);
+                        var plan = LogContentCodec.Plan(bytes);
+                        foreach (var chunk in plan.Chunks)
+                        {
+                            blocks.TryAdd(
+                                chunk.Hash,
+                                CreateBlock(LogContentCodec.Compress(plan.Source, chunk)));
+                        }
+                    }
+                    seed.LogContentBlocks.AddRange(blocks.Values);
+                }
+
+                seed.SaveChanges();
+            }
+
+            var barrier = new ContentLookupBarrier(tableName, concurrentWrites);
+            await Task.WhenAll(logIds.Select((logId, worker) => Task.Run(() =>
+            {
+                using var context = CreatePostgresContext(scopedConnectionString, barrier);
+                var bodies = slots.ToDictionary(
+                    slot => slot,
+                    slot => spool.CaptureUtf8(
+                        System.Text.Encoding.UTF8.GetBytes(valuesByWorker[worker][slot])));
+                try
+                {
+                    new LogContentStore(context).WriteBodies(logId, slots, slot => bodies[slot]);
+                }
+                finally
+                {
+                    foreach (var body in bodies.Values) body.Dispose();
+                }
+            })));
+
+            Assert.True(barrier.SynchronizedReads >= concurrentWrites * slots.Length);
+            using var verify = OpenCodexDbContextFactory.Create("postgres", scopedConnectionString);
+            Assert.Equal(concurrentWrites * slots.Length, verify.RequestLogContentRefs.Count());
+            Assert.Equal(
+                tableName == "LogContentManifests" ? slots.Length : concurrentWrites * slots.Length,
+                verify.LogContentManifests.Count());
+            for (var worker = 0; worker < concurrentWrites; worker++)
+            {
+                var snapshot = new LogContentStore(verify).Read(logIds[worker]);
+                foreach (var slot in slots)
+                {
+                    Assert.Equal(valuesByWorker[worker][slot], snapshot.Get(slot));
+                }
+            }
+        }
+        finally
+        {
+            await using var admin = new NpgsqlConnection(connectionString);
+            await admin.OpenAsync();
+            await using var dropSchema = admin.CreateCommand();
+            dropSchema.CommandText = $"DROP SCHEMA IF EXISTS \"{schema}\" CASCADE";
+            await dropSchema.ExecuteNonQueryAsync();
+            if (Directory.Exists(spoolDirectory)) Directory.Delete(spoolDirectory, recursive: true);
+        }
+    }
+
     [PostgresFact]
-    public async Task Write_BlockUniqueConflictsWithMultipleWinners_UsesFinalRequery()
+    public async Task Write_BlockUniqueConflict_UsesCompetingWinner()
     {
         var connectionString = Environment.GetEnvironmentVariable("OPENCODEX_TEST_POSTGRES_CONNECTION")!;
         var schema = $"log_content_retry_{Guid.NewGuid():N}";
@@ -560,8 +688,7 @@ public sealed class LogContentStoreTests
 
             var conflictWriter = new CompetingBlockWriter(scopedConnectionString,
             [
-                competingBlocks.Take(1).ToList(),
-                competingBlocks.Skip(1).ToList()
+                competingBlocks
             ]);
             using (var context = CreatePostgresContext(scopedConnectionString, conflictWriter))
             {
@@ -762,10 +889,19 @@ public sealed class LogContentStoreTests
         }
     }
 
-    private sealed class ContentLookupBarrier(string tableName, int parties) : DbCommandInterceptor
+    private sealed class ContentLookupBarrier : DbCommandInterceptor
     {
-        private readonly Barrier _barrier = new(parties);
+        private readonly string _tableName;
+        private readonly int _parties;
+        private readonly Barrier[] _barriers;
         private int _synchronizedReads;
+
+        public ContentLookupBarrier(string tableName, int parties, int rounds = 1)
+        {
+            _tableName = tableName;
+            _parties = parties;
+            _barriers = Enumerable.Range(0, rounds).Select(_ => new Barrier(parties)).ToArray();
+        }
 
         public int SynchronizedReads => Volatile.Read(ref _synchronizedReads);
 
@@ -774,12 +910,14 @@ public sealed class LogContentStoreTests
             CommandExecutedEventData eventData,
             DbDataReader result)
         {
-            if (command.CommandText.Contains($"FROM \"{tableName}\"", StringComparison.OrdinalIgnoreCase)
-                && Interlocked.Increment(ref _synchronizedReads) <= _barrier.ParticipantCount)
+            if (command.CommandText.Contains($"FROM \"{_tableName}\"", StringComparison.OrdinalIgnoreCase))
             {
-                if (!_barrier.SignalAndWait(TimeSpan.FromSeconds(30)))
+                var read = Interlocked.Increment(ref _synchronizedReads) - 1;
+                var round = read / _parties;
+                if (round < _barriers.Length
+                    && !_barriers[round].SignalAndWait(TimeSpan.FromSeconds(30)))
                 {
-                    throw new TimeoutException($"Timed out synchronizing reads from {tableName}.");
+                    throw new TimeoutException($"Timed out synchronizing reads from {_tableName}.");
                 }
             }
 
@@ -796,15 +934,30 @@ public sealed class LogContentStoreTests
 
         public int InjectedBlocks => Volatile.Read(ref _injectedBlocks);
 
+        public override InterceptionResult<int> NonQueryExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result)
+        {
+            InjectCompetingBlocks(command);
+            return result;
+        }
+
         public override InterceptionResult<DbDataReader> ReaderExecuting(
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<DbDataReader> result)
         {
+            InjectCompetingBlocks(command);
+            return result;
+        }
+
+        private void InjectCompetingBlocks(DbCommand command)
+        {
             if (!command.CommandText.Contains(
                     "INSERT INTO \"LogContentBlocks\"", StringComparison.OrdinalIgnoreCase))
             {
-                return result;
+                return;
             }
 
             var index = Interlocked.Increment(ref _interceptedInserts) - 1;
@@ -815,8 +968,6 @@ public sealed class LogContentStoreTests
                 competing.SaveChanges();
                 Interlocked.Add(ref _injectedBlocks, competingBatches[index].Count);
             }
-
-            return result;
         }
     }
 }

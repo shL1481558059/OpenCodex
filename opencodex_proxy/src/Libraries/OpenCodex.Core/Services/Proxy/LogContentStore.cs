@@ -10,6 +10,7 @@ namespace OpenCodex.Core.Services.Proxy;
 internal sealed class LogContentStore
 {
     private const string Utf8Encoding = "utf-8";
+    private const int InsertBatchSize = 64;
     internal int PeakStreamBatchRawBytes { get; private set; }
     private readonly IOpenCodexDbContext _context;
 
@@ -121,7 +122,7 @@ internal sealed class LogContentStore
             foreach (var slot in slots)
             {
                 var manifest = encode(slot) is { } value
-                    ? ResolveManifest(value, manifestsByHash, ownedEntities)
+                    ? ResolveManifest(value, manifestsByHash)
                     : null;
                 if (targets.TryGetValue(slot, out var previous) && previous is not null
                     && previous.Id != manifest?.Id)
@@ -172,8 +173,8 @@ internal sealed class LogContentStore
     private readonly record struct ContentValue(ReadOnlyMemory<byte>? Bytes, string? Hash, int Length, ProxyAuditSpool.AuditFile? Spool = null);
 
     private LogContentManifest ResolveManifest(
-        ContentValue value, Dictionary<string, LogContentManifest> manifestsByHash,
-        List<object> ownedEntities)
+        ContentValue value,
+        Dictionary<string, LogContentManifest> manifestsByHash)
     {
         var hash = value.Hash ?? LogContentCodec.ContentHash(value.Bytes!.Value);
         if (!manifestsByHash.TryGetValue(hash, out var manifest))
@@ -187,15 +188,15 @@ internal sealed class LogContentStore
                     using var source = spool.OpenRead();
                     var plan = LogContentCodec.Plan(source, hash, value.Length);
                     var blocks = EnsureStreamBlocks(source, plan);
-                    manifest = EnsureManifests([plan], blocks, ownedEntities)[hash];
+                    manifest = EnsureManifests([plan], blocks)[hash];
                 }
                 else
                 {
                     if (value.Bytes is not { } bytes)
                         throw new InvalidDataException("A committed audit body manifest is missing; complete audit cannot be guaranteed.");
                     var plan = LogContentCodec.Plan(bytes, hash);
-                    var blocksByHash = EnsureBlocks([plan], ownedEntities);
-                    manifest = EnsureManifests([plan], blocksByHash, ownedEntities)[hash];
+                    var blocksByHash = EnsureBlocks([plan]);
+                    manifest = EnsureManifests([plan], blocksByHash)[hash];
                 }
             }
             manifestsByHash.Add(hash, manifest);
@@ -321,21 +322,16 @@ internal sealed class LogContentStore
                         throw new InvalidDataException("Audit spool block changed during persistence.");
                     chunks.Add(new(length,chunk.Length,chunk.Hash));length+=chunk.Length;
                 }
-                var owned=new List<object>();
-                try
-                {
-                    PeakStreamBatchRawBytes=Math.Max(PeakStreamBatchRawBytes,length);
-                    var partial=new LogContentPlan(buffer.AsMemory(0,length),length,"",chunks);
-                    foreach(var pair in EnsureBlocks([partial],owned))blocks[pair.Key]=pair.Value;
-                }
-                finally { DetachEntities(owned); }
+                PeakStreamBatchRawBytes=Math.Max(PeakStreamBatchRawBytes,length);
+                var partial=new LogContentPlan(buffer.AsMemory(0,length),length,"",chunks);
+                foreach(var pair in EnsureBlocks([partial]))blocks[pair.Key]=pair.Value;
             }
         }
         finally { ArrayPool<byte>.Shared.Return(buffer,clearArray:true); }
         return blocks;
     }
 
-    private Dictionary<string, BlockRef> EnsureBlocks(IReadOnlyList<LogContentPlan> plans, List<object> ownedEntities)
+    private Dictionary<string, BlockRef> EnsureBlocks(IReadOnlyList<LogContentPlan> plans)
     {
         var chunkPlansByHash = plans
             .SelectMany(plan => plan.Chunks)
@@ -365,7 +361,7 @@ internal sealed class LogContentStore
             }
         }
 
-        while (true)
+        for (var attempt = 0; attempt < 4; attempt++)
         {
             var missingBlocks = compressedByHash
                 .Where(pair => !existing.ContainsKey(pair.Key))
@@ -388,37 +384,15 @@ internal sealed class LogContentStore
                 return ValidateBlocks(existing, chunkPlansByHash.Values);
             }
 
-            CreateSavepoint("log_content_blocks");
-            ownedEntities.AddRange(missingBlocks);
-            _context.LogContentBlocks.AddRange(missingBlocks);
-            try
+            InsertBlocksIgnoringConflicts(missingBlocks);
+            existing = QueryBlocks(hashes);
+            if (existing.Count == chunkPlansByHash.Count)
             {
-                _context.SaveChanges();
-                foreach (var block in missingBlocks)
-                {
-                    existing[block.Sha256] = new BlockRef(block.Id, block.Sha256, block.RawLength);
-                }
-
                 return ValidateBlocks(existing, chunkPlansByHash.Values);
             }
-            catch (DbUpdateException)
-            {
-                // 并发下另一事务可能已插入同一 Sha256。回滚到 savepoint 清掉本次
-                // 未提交的插入,Detach 新增实体后重查,以实际落库的行作为引用依据。
-                RollbackToSavepoint("log_content_blocks");
-                DetachEntities(missingBlocks);
-                var previouslyFoundCount = existing.Count;
-                existing = QueryBlocks(hashes);
-                if (existing.Count == chunkPlansByHash.Count)
-                {
-                    return ValidateBlocks(existing, chunkPlansByHash.Values);
-                }
-                if (existing.Count <= previouslyFoundCount)
-                {
-                    throw;
-                }
-            }
         }
+
+        throw new InvalidDataException("Content blocks could not be resolved after concurrent inserts.");
     }
 
     private Dictionary<string, BlockRef> QueryBlocks(IReadOnlyList<string> hashes)
@@ -432,25 +406,17 @@ internal sealed class LogContentStore
 
     private Dictionary<string, LogContentManifest> EnsureManifests(
         IReadOnlyList<LogContentPlan> plans,
-        IReadOnlyDictionary<string, BlockRef> blocksByHash,
-        List<object> ownedEntities)
+        IReadOnlyDictionary<string, BlockRef> blocksByHash)
     {
         var values = plans
             .GroupBy(value => value.Hash, StringComparer.Ordinal)
             .Select(group => group.First())
             .ToList();
         var hashes = values.Select(value => value.Hash).ToList();
-        // ResolveManifest already established that these hashes are absent.
         var existing = new Dictionary<string, LogContentManifest>(StringComparer.Ordinal);
-        for (var attempt = 0; attempt < 2; attempt++)
+        var missing = values.ToList();
+        if (missing.Count > 0)
         {
-            var missing = values.Where(value => !existing.ContainsKey(value.Hash)).ToList();
-            if (missing.Count == 0)
-            {
-                return ValidateManifests(existing, values);
-            }
-
-            CreateSavepoint("log_content_manifests");
             var addedManifests = missing.Select(value => new LogContentManifest
             {
                 Id = Guid.NewGuid(),
@@ -459,54 +425,135 @@ internal sealed class LogContentStore
                 ChunkCount = value.Chunks.Count,
                 Encoding = Utf8Encoding
             }).ToList();
-            ownedEntities.AddRange(addedManifests);
-            _context.LogContentManifests.AddRange(addedManifests);
-            foreach (var manifest in addedManifests)
-            {
-                var value = missing.First(item => item.Hash == manifest.Sha256);
-                var manifestChunks = value.Chunks.Select((chunk, ordinal) => new LogContentManifestChunk
-                {
-                    Id = Guid.NewGuid(),
-                    ManifestId = manifest.Id,
-                    Ordinal = ordinal,
-                    BlockId = blocksByHash[chunk.Hash].Id,
-                    RawLength = chunk.Length
-                }).ToList();
-                ownedEntities.AddRange(manifestChunks);
-                _context.LogContentManifestChunks.AddRange(manifestChunks);
-            }
-
-            try
-            {
-                _context.SaveChanges();
-                foreach (var manifest in addedManifests)
-                {
-                    existing[manifest.Sha256] = manifest;
-                }
-
-                return ValidateManifests(existing, values);
-            }
-            catch (DbUpdateException)
-            {
-                // 并发下另一事务可能已插入同一 Sha256 manifest。回滚到 savepoint,
-                // Detach 本请求新增的 manifest 与 chunks 后重查。
-                RollbackToSavepoint("log_content_manifests");
-                var addedChunkIds = addedManifests.Select(manifest => manifest.Id).ToHashSet();
-                DetachEntities(addedManifests);
-                foreach (var chunk in _context.LogContentManifestChunks.Local
-                             .Where(chunk => addedChunkIds.Contains(chunk.ManifestId))
-                             .ToList())
-                {
-                    _context.Entry(chunk).State = EntityState.Detached;
-                }
-                existing = _context.LogContentManifests.AsNoTracking()
-                    .Where(manifest => hashes.Contains(manifest.Sha256))
-                    .ToDictionary(manifest => manifest.Sha256, StringComparer.Ordinal);
-            }
+            InsertManifestsIgnoringConflicts(addedManifests);
         }
 
-        throw new InvalidDataException("One or more log content manifests could not be persisted.");
+        existing = _context.LogContentManifests.AsNoTracking()
+            .Where(manifest => hashes.Contains(manifest.Sha256))
+            .ToDictionary(manifest => manifest.Sha256, StringComparer.Ordinal);
+        if (existing.Count != values.Count)
+        {
+            throw new InvalidDataException("One or more log content manifests could not be persisted.");
+        }
+
+        var manifestChunks = values.SelectMany(value =>
+        {
+            var manifest = existing[value.Hash];
+            return value.Chunks.Select((chunk, ordinal) => new LogContentManifestChunk
+            {
+                Id = Guid.NewGuid(),
+                ManifestId = manifest.Id,
+                Ordinal = ordinal,
+                BlockId = blocksByHash[chunk.Hash].Id,
+                RawLength = chunk.Length
+            });
+        }).ToList();
+        InsertManifestChunksIgnoringConflicts(manifestChunks);
+        var expectedChunks = manifestChunks.ToDictionary(chunk => (chunk.ManifestId, chunk.Ordinal));
+        var manifestIds = expectedChunks.Keys.Select(key => key.ManifestId).Distinct().ToList();
+        var persistedChunks = _context.LogContentManifestChunks.AsNoTracking()
+            .Where(chunk => manifestIds.Contains(chunk.ManifestId))
+            .Select(chunk => new
+            {
+                chunk.ManifestId,
+                chunk.Ordinal,
+                chunk.BlockId,
+                chunk.RawLength
+            })
+            .ToList();
+        if (persistedChunks.Count != expectedChunks.Count
+            || persistedChunks.Any(chunk =>
+                !expectedChunks.TryGetValue((chunk.ManifestId, chunk.Ordinal), out var expected)
+                || expected.BlockId != chunk.BlockId
+                || expected.RawLength != chunk.RawLength))
+        {
+            throw new InvalidDataException("One or more log content manifest chunks could not be persisted.");
+        }
+
+        return ValidateManifests(existing, values);
     }
+
+    private void InsertBlocksIgnoringConflicts(IReadOnlyList<LogContentBlock> blocks)
+    {
+        ExecuteConflictIgnoringInsert(
+            "LogContentBlocks",
+            "\"Id\", \"Sha256\", \"RawLength\", \"StoredLength\", \"Compression\", \"Data\", \"CreatedAt\"",
+            parameterCount: 7,
+            blocks,
+            (block, parameters) =>
+            {
+                AddParameter(parameters, block.Id);
+                AddParameter(parameters, block.Sha256);
+                AddParameter(parameters, block.RawLength);
+                AddParameter(parameters, block.StoredLength);
+                AddParameter(parameters, block.Compression);
+                AddParameter(parameters, block.Data);
+                AddParameter(parameters, block.CreatedAt);
+            });
+    }
+
+    private void InsertManifestsIgnoringConflicts(IReadOnlyList<LogContentManifest> manifests)
+    {
+        ExecuteConflictIgnoringInsert(
+            "LogContentManifests",
+            "\"Id\", \"Sha256\", \"RawLength\", \"ChunkCount\", \"Encoding\"",
+            parameterCount: 5,
+            manifests,
+            (manifest, parameters) =>
+            {
+                AddParameter(parameters, manifest.Id);
+                AddParameter(parameters, manifest.Sha256);
+                AddParameter(parameters, manifest.RawLength);
+                AddParameter(parameters, manifest.ChunkCount);
+                AddParameter(parameters, manifest.Encoding);
+            });
+    }
+
+    private void InsertManifestChunksIgnoringConflicts(
+        IReadOnlyList<LogContentManifestChunk> chunks)
+    {
+        ExecuteConflictIgnoringInsert(
+            "LogContentManifestChunks",
+            "\"Id\", \"ManifestId\", \"Ordinal\", \"BlockId\", \"RawLength\"",
+            parameterCount: 5,
+            chunks,
+            (chunk, parameters) =>
+            {
+                AddParameter(parameters, chunk.Id);
+                AddParameter(parameters, chunk.ManifestId);
+                AddParameter(parameters, chunk.Ordinal);
+                AddParameter(parameters, chunk.BlockId);
+                AddParameter(parameters, chunk.RawLength);
+            });
+    }
+
+    private void ExecuteConflictIgnoringInsert<TEntity>(
+        string table,
+        string columns,
+        int parameterCount,
+        IReadOnlyList<TEntity> entities,
+        Action<TEntity, List<object?>> bind)
+    {
+        for (var start = 0; start < entities.Count; start += InsertBatchSize)
+        {
+            var count = Math.Min(InsertBatchSize, entities.Count - start);
+            var parameters = new List<object?>(count * parameterCount);
+            var values = string.Join(",", Enumerable.Range(0, count).Select(row =>
+                $"({string.Join(",", Enumerable.Range(0, parameterCount)
+                    .Select(column => $"@p{row * parameterCount + column}"))})"));
+            var commandText =
+                $"INSERT INTO \"{table}\" ({columns}) VALUES {values} ON CONFLICT DO NOTHING";
+            for (var row = 0; row < count; row++)
+            {
+                bind(entities[start + row], parameters);
+            }
+
+            _context.Database.ExecuteSqlRaw(commandText, parameters.ToArray());
+        }
+    }
+
+    private static void AddParameter(List<object?> parameters, object value) =>
+        parameters.Add(value);
 
     private static Dictionary<string, BlockRef> ValidateBlocks(
         IReadOnlyDictionary<string, BlockRef> existing,
@@ -551,17 +598,6 @@ internal sealed class LogContentStore
         }
 
         return existing.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-    }
-
-    private void CreateSavepoint(string name)
-    {
-        // 必须要在执行可能冲突的 SaveChanges 之前建 savepoint,冲突发生后才能回滚。
-        _context.Database.CurrentTransaction?.CreateSavepoint(name);
-    }
-
-    private void RollbackToSavepoint(string name)
-    {
-        _context.Database.CurrentTransaction?.RollbackToSavepoint(name);
     }
 
     private void DetachEntities<TEntity>(IEnumerable<TEntity> entities)

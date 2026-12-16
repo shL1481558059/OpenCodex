@@ -314,6 +314,38 @@ public sealed class ReceivedEvidenceRegressionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HttpSmallJsonBodyDoesNotAllocateTheFullCaptureBudget(bool hasContentLength)
+    {
+        using var deadline = Settings.Deadline();
+        var bytes = JsonRow("valid-object");
+        using (var warmupBody = SmallJsonBody(bytes, hasContentLength))
+        using (var warmupResponse = new HttpResponseMessage(HttpStatusCode.OK) { Content = warmupBody })
+        {
+            _ = await BoundedJsonResponseReader.ReadRawAsync(
+                warmupResponse, Root.SseMaxCaptureBytes, Root.FlushBytes, deadline.Token, "evidence-small-allocation");
+        }
+        using var body = SmallJsonBody(bytes, hasContentLength);
+        using var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = body };
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var owned = await BoundedJsonResponseReader.ReadRawAsync(
+            response, Root.SseMaxCaptureBytes, Root.FlushBytes, deadline.Token, "evidence-small-allocation");
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(bytes, owned.ToArray());
+        Assert.True(allocated < 8 * 1024 * 1024,
+            $"A {bytes.Length}-byte upstream response allocated {allocated} bytes.");
+    }
+
+    private static TrackingContent SmallJsonBody(byte[] bytes, bool hasContentLength)
+    {
+        var body = new TrackingContent(bytes, [Root.FlushBytes]);
+        if (hasContentLength) body.Headers.ContentLength = bytes.Length;
+        return body;
+    }
+
+    [Theory]
     [InlineData("empty")]
     [InlineData("invalid")]
     [InlineData("invalid-utf8")]

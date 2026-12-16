@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Buffers;
 using OpenCodex.Core.Errors;
 using OpenCodex.CoreBase.Abstractions;
 using OpenCodex.CoreBase.Domain.Proxy;
@@ -32,19 +33,31 @@ internal static class BoundedJsonResponseReader
         CancellationToken cancellationToken, string? channelId = null)
     {
         RejectContentLength(response, captureMaxBytes, overflowBlockBytes, channelId);
-        // One owned C+F buffer. Preserve the complete last received block and stop immediately.
-        var buffer = new byte[UpstreamJsonEvidence.MaxRawBytes(captureMaxBytes, overflowBlockBytes)];
+        var maxRawBytes = UpstreamJsonEvidence.MaxRawBytes(captureMaxBytes, overflowBlockBytes);
+        var initialCapacity = response.Content.Headers.ContentLength is { } contentLength
+            ? checked((int)contentLength)
+            : Math.Min(maxRawBytes, overflowBlockBytes);
+        var buffer = new byte[Math.Max(initialCapacity, 1)];
+        var readBuffer = ArrayPool<byte>.Shared.Rent(Math.Min(maxRawBytes, overflowBlockBytes));
         var receivedBytes = 0;
         try
         {
             var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
             while (true)
             {
-                var read = await stream.ReadAsync(
-                    buffer.AsMemory(receivedBytes, Math.Min(overflowBlockBytes, buffer.Length - receivedBytes)),
-                    cancellationToken);
+                var requestedBytes = Math.Min(overflowBlockBytes, maxRawBytes - receivedBytes);
+                var read = await stream.ReadAsync(readBuffer.AsMemory(0, requestedBytes), cancellationToken);
                 if (read == 0) return buffer.AsMemory(0, receivedBytes);
-                receivedBytes = checked(receivedBytes + read);
+                var nextLength = checked(receivedBytes + read);
+                if (nextLength > buffer.Length)
+                {
+                    var doubledCapacity = Math.Min((long)maxRawBytes, Math.Max(1L, (long)buffer.Length * 2));
+                    var capacity = checked((int)Math.Min(maxRawBytes, Math.Max(nextLength, doubledCapacity)));
+                    Array.Resize(ref buffer, capacity);
+                }
+
+                readBuffer.AsSpan(0, read).CopyTo(buffer.AsSpan(receivedBytes));
+                receivedBytes = nextLength;
                 if (receivedBytes > captureMaxBytes)
                     throw Failure(response, buffer.AsMemory(0, receivedBytes), true, false,
                         captureMaxBytes, overflowBlockBytes, CaptureLimitCode,
@@ -55,6 +68,10 @@ internal static class BoundedJsonResponseReader
             when (exception is not SnapshotPersistenceException)
         {
             throw new HttpRequestException("failed to read upstream response body", exception);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(readBuffer);
         }
     }
 
