@@ -244,7 +244,7 @@ public sealed partial class ProxyCompatibilityTests
     public async Task AuthenticatedSlowLoopbackClientBackpressuresAndCancelReleasesSpool(bool ws)
     {
         using var root=new ProxyCompatibilityApiFactory();var source=new FloodNetworkSource();
-        var spool=new OpenCodex.CoreBase.Domain.Proxy.ProxyAuditSpool(new(){Directory=Path.Combine(Path.GetDirectoryName(root.DbPath)!,"slow-spool"),MaxTotalBytes=128*1024*1024});
+        var spool=new OpenCodex.CoreBase.Domain.Proxy.ProxyAuditSpool(new(){Directory=Path.Combine(Path.GetDirectoryName(root.DbPath)!,"slow-spool")});
         using var factory=root.WithWebHostBuilder(builder=>builder.ConfigureTestServices(services=>{services.RemoveAll<IUpstreamClient>();services.AddSingleton<IUpstreamClient>(source);services.RemoveAll<OpenCodex.CoreBase.Domain.Proxy.ProxyAuditSpool>();services.AddSingleton(spool);}));
         factory.UseKestrel(0);using var client=factory.CreateClient();var key=await ConfigureNetworkChannel(client,"chat");var payload=NetworkRequest("responses");using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(15));
         if(ws)

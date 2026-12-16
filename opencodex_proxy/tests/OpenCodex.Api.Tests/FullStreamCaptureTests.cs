@@ -10,7 +10,7 @@ namespace OpenCodex.Api.Tests;
 public sealed class FullStreamCaptureTests : IDisposable
 {
     private readonly string _dir=Path.Combine(Path.GetTempPath(),"ocx-full-capture-"+Guid.NewGuid().ToString("N"));
-    private ProxyAuditSpool Spool()=>new(new() { Directory=_dir,MemoryThresholdBytes=32768,MaxFiles=1024 });
+    private ProxyAuditSpool Spool()=>new(new() { Directory=_dir,MemoryThresholdBytes=32768 });
     private static SseFrame Frame(string type,Dictionary<string,object?> payload) { payload["type"]=type;return SseFrame.FromJson(payload,type); }
     [Theory]
     [InlineData("chat")][InlineData("messages")][InlineData("responses")]

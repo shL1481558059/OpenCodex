@@ -64,7 +64,6 @@ internal sealed class SnapshotContainer
         catch (IOException exception) { throw SnapshotPersistenceException.Wrap(exception); }
     }
 
-    internal string PathForTests => _path;
     internal int PageBytes => _store.PageBytes;
     internal long PhysicalPageBytes => _store.PhysicalPageBytes;
 
@@ -259,7 +258,6 @@ internal sealed class SnapshotBuffer : Stream
     internal int LastPageBytes;
 
     internal SnapshotBuffer(SnapshotContainer container) => _container = container;
-    internal string PathForTests => _container.PathForTests;
     internal string Hash { get { lock (_gate) { EnsureLive(); return _hash ?? throw new InvalidOperationException("Snapshot is not sealed."); } } }
 
     private void EnsureLive() => ObjectDisposedException.ThrowIf(_references == 0, this);

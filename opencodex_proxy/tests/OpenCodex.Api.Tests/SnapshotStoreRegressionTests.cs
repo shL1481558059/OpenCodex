@@ -45,7 +45,7 @@ public sealed class SnapshotStoreRegressionTests
         var charged = fixture.Store.Usage;
         var historyOwner = fixture.Hold(lease.AddRef());
         var logOwner = fixture.Hold(lease.ToLogHandle());
-        var path = logOwner.ReadSnapshot().Spool!.PathForTests;
+        var path = FindSnapshotFile(fixture.DirectoryPath);
         var ownerPath = Path.Combine(Path.GetDirectoryName(path)!, "owner.lock");
         var historyReader = fixture.Hold(historyOwner.Read());
         var logReader = fixture.Hold(logOwner.ReadSnapshot().Spool!.OpenRead());
@@ -84,7 +84,7 @@ public sealed class SnapshotStoreRegressionTests
         var payload = Payload(Settings.SmallPayloadBytes);
         var reservation = owner.Store.Reserve(owner.Token);
         var lease = owner.Hold(reservation.CaptureUtf8(payload, owner.Token));
-        var path = lease.PathForTests;
+        var path = FindSnapshotFile(owner.DirectoryPath);
         var snapshotDirectory = Path.GetDirectoryName(path)!;
         var ownerPath = Path.Combine(snapshotDirectory, "owner.lock");
         reservation.Dispose();
@@ -405,6 +405,9 @@ public sealed class SnapshotStoreRegressionTests
             using var attempted = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         });
     }
+
+    private static string FindSnapshotFile(string directory) =>
+        Directory.EnumerateFiles(directory, "audit-*.tmp", SearchOption.AllDirectories).Single();
 
     private sealed class Fixture : IDisposable
     {

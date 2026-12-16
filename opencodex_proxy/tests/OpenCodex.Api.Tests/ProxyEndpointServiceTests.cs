@@ -41,9 +41,6 @@ public sealed class ProxyEndpointServiceTests : IDisposable
         {
             Directory = directory,
             MemoryThresholdBytes = 0,
-            MaxBodyBytes = 4 * 1024 * 1024,
-            MaxTotalBytes = 16 * 1024 * 1024,
-            MaxFiles = 8,
             OrphanAgeSeconds = 60
         });
         var logs = new StubProxyLogService();

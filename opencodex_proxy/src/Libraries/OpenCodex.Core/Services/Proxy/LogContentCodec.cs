@@ -14,11 +14,6 @@ internal static class LogContentCodec
     private const int MaximumChunkBytes = 32 * 1024;
     private static readonly ulong[] GearTable = BuildGearTable();
 
-    /// <summary>
-    /// Brotli 压缩被调用的次数。仅用于测试断言"已存在的块不会被重复压缩"。
-    /// </summary>
-    internal static long CompressionInvocationCount;
-
     public static EncodedLogContent Encode(string value)
     {
         var plan = Plan(value);
@@ -215,7 +210,6 @@ internal static class LogContentCodec
 
     private static byte[] Compress(ReadOnlySpan<byte> raw)
     {
-        Interlocked.Increment(ref CompressionInvocationCount);
         using var output = new MemoryStream();
         using (var brotli = new BrotliStream(output, CompressionLevel.Optimal, leaveOpen: true))
         {

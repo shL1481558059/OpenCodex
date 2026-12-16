@@ -12,7 +12,7 @@ namespace OpenCodex.Api.Tests;
 public sealed class ProxyAuditSpoolTests : IDisposable
 {
     private readonly string _directory=Path.Combine(Path.GetTempPath(),"ocx-spool-tests-"+Guid.NewGuid().ToString("N"));
-    private ProxyAuditSpoolOptions Options(long bytes=8*1024*1024,int files=8) => new() { Directory=_directory,MemoryThresholdBytes=0,MaxBodyBytes=bytes,MaxTotalBytes=bytes*2,MaxFiles=files,OrphanAgeSeconds=1 };
+    private ProxyAuditSpoolOptions Options() => new() { Directory=_directory,MemoryThresholdBytes=0,OrphanAgeSeconds=1 };
     [Fact]
     public void SegmentedStringEscapingAndSurrogateBoundariesAreByteIdenticalToExistingJsonContract()
     {
@@ -60,7 +60,7 @@ public sealed class ProxyAuditSpoolTests : IDisposable
         var snapshot=body.ReadSnapshot();Assert.Null(snapshot.Utf8);Assert.NotNull(snapshot.Spool);
         using(var read=snapshot.Spool!.OpenRead()) { using var bytes=new MemoryStream();read.CopyTo(bytes);Assert.Equal(exact,bytes.ToArray()); }
         using var db=Database();var log=Log(db);var second=Log(db);db.SaveChanges();var store=new LogContentStore(db);
-        var file=snapshot.Spool.PathForTests;
+        var file=FindAuditFile();
         store.WriteBodies(log.Id,[RequestLogContentSlot.ResponseBody],_=>body);
         Assert.False(File.Exists(file));Assert.Equal((0L,0),spool.Usage);
         Assert.InRange(store.PeakStreamBatchRawBytes,1,16*32768);
@@ -82,27 +82,16 @@ public sealed class ProxyAuditSpoolTests : IDisposable
         Assert.Equal((0L,0),spool.Usage);Assert.Contains(new string('a',120000),store.Read(log.Id).Get(RequestLogContentSlot.ResponseBody));
     }
     [Fact]
-    public void ByteFileAndCancellationFailuresAreExplicitAndReleaseAllOwnedResources()
+    public void CancellationDuringCaptureReleasesStagingResources()
     {
-        var spool=new ProxyAuditSpool(Options(100,1));
-        Assert.Throws<IOException>(()=>spool.CaptureJson(new { text=new string('x',1000) }));
-        Assert.Equal((0L,0),spool.Usage);Assert.Empty(Directory.EnumerateFiles(_directory));
-        using(var one=spool.CaptureJson(new { text="one" })) Assert.Throws<IOException>(()=>spool.CaptureJson(new { text="two" }));
+        var spool=new ProxyAuditSpool(Options());
         using var cancel=new CancellationTokenSource();
         Assert.ThrowsAny<OperationCanceledException>(()=>spool.CaptureJson(CancelDuringEnumeration(),cancel.Token));
         Assert.Equal((0L,0),spool.Usage);Assert.Empty(Directory.EnumerateFiles(_directory));
         IEnumerable<int> CancelDuringEnumeration() { cancel.Cancel();yield return 1; }
     }
     [Fact]
-    public void GlobalByteQuotaCountsConcurrentBodiesAndReturnsCapacityAfterDisposal()
-    {
-        var options=Options();options.MaxTotalBytes=20;
-        var spool=new ProxyAuditSpool(options);
-        using(var first=spool.CaptureJson("1234567890")) Assert.Throws<IOException>(()=>spool.CaptureJson("1234567890"));
-        using var next=spool.CaptureJson("1234567890");Assert.Equal(12,spool.Usage.Bytes);
-    }
-    [Fact]
-    public void DiskWriteFailureCleansFileAndQuotaRatherThanClaimingCompleteAudit()
+    public void DiskWriteFailureCleansFileAndResourceChargesRatherThanClaimingCompleteAudit()
     {
         using var spool=new ProxyAuditSpool(Options()) { CreateFile=(path,options)=>new FailingWrite(new FileStream(path,options)) };
         var error=Assert.Throws<SnapshotPersistenceException>(()=>spool.CaptureJson(new { text="body" }));
@@ -116,24 +105,12 @@ public sealed class ProxyAuditSpoolTests : IDisposable
     public void CleanupDeletesOldOrphansButNotLiveSnapshotsFreshOrUnrelatedFiles()
     {
         var spool=new ProxyAuditSpool(Options());using var live=spool.CaptureJson(new { text="live" });
-        var active=live.ReadSnapshot().Spool!.PathForTests;
+        var active=FindAuditFile();
         File.SetLastWriteTimeUtc(active,DateTime.UtcNow.AddHours(-1));
         var orphan=Path.Combine(_directory,$"audit-{Guid.NewGuid():N}.tmp");File.WriteAllText(orphan,"orphan");File.SetLastWriteTimeUtc(orphan,DateTime.UtcNow.AddHours(-1));
         var fresh=Path.Combine(_directory,$"audit-{Guid.NewGuid():N}.tmp");File.WriteAllText(fresh,"fresh");
         var unrelated=Path.Combine(_directory,"audit-not-managed.tmp");File.WriteAllText(unrelated,"keep");File.SetLastWriteTimeUtc(unrelated,DateTime.UtcNow.AddHours(-1));
         Assert.Equal(1,spool.CleanupExpired());Assert.False(File.Exists(orphan));Assert.True(File.Exists(active));Assert.True(File.Exists(fresh));Assert.True(File.Exists(unrelated));
-    }
-    [Fact]
-    public void FreshCrashLeftoversCountTowardsAdmissionQuotaAfterRestart()
-    {
-        Directory.CreateDirectory(_directory);
-        var path=Path.Combine(_directory,$"audit-{Guid.NewGuid():N}.tmp");File.WriteAllText(path,new string('x',200));
-        var options=Options(100);options.MaxTotalBytes=100;
-        var spool=new ProxyAuditSpool(options);
-        Assert.Throws<IOException>(()=>spool.CaptureJson("new"));
-        Assert.Equal((200L,1),spool.Usage);
-        File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddHours(-1));spool.CleanupExpired();
-        using var allowed=spool.CaptureJson("new");Assert.Equal((5L,1),spool.Usage);
     }
     [Theory]
     [InlineData(0)] [InlineData(1)] [InlineData(2048)] [InlineData(32768)] [InlineData(200000)]
@@ -146,6 +123,8 @@ public sealed class ProxyAuditSpoolTests : IDisposable
     }
     private sealed class ShortReads(byte[] bytes) : MemoryStream(bytes)
     { public override int Read(byte[] buffer,int offset,int count)=>base.Read(buffer,offset,Math.Min(count,17)); }
+    private string FindAuditFile() =>
+        Directory.EnumerateFiles(_directory,"audit-*.tmp",SearchOption.AllDirectories).Single();
     private sealed class FailingWrite(Stream inner) : Stream
     {
         public override bool CanRead=>false;public override bool CanSeek=>false;public override bool CanWrite=>true;

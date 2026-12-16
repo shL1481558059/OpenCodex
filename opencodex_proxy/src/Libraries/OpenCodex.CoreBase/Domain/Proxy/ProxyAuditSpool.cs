@@ -13,11 +13,6 @@ public sealed class ProxyAuditSpoolOptions
     public string Directory { get; set; } = Path.Combine(Path.GetTempPath(), "opencodex-audit-spool");
     // Existing legacy small-body policy only. Explicit snapshots always use root-sized disk pages.
     public int MemoryThresholdBytes { get; set; } = 256 * 1024;
-    // Compatibility for explicitly configured test fixtures, not production capacity sources.
-    // Production binding must reject these retired keys. No default body/file gate remains.
-    public long? MaxBodyBytes { get; set; }
-    public long? MaxTotalBytes { get; set; }
-    public int? MaxFiles { get; set; }
     public int OrphanAgeSeconds { get; set; } = 3600;
 }
 
@@ -25,8 +20,6 @@ public sealed class ProxyAuditSpoolOptions
 /// The dedicated directory also needs an OS quota if used by multiple server processes.</summary>
 public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
 {
-    // Kept only to make a missing explicit dependency fail clearly during migration; never creates a spool.
-    internal static ProxyAuditSpool Default => throw new InvalidOperationException("An explicit shared audit spool is required.");
     private readonly object _gate = new();
     private readonly string _directory, _snapshotDirectory, _snapshotOwnerPath;
     private readonly Guid _snapshotInstance = Guid.NewGuid();
@@ -37,17 +30,15 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
     private IOException? _snapshotOwnerFailure;
     private bool _snapshotOwnerCharged;
     private int _activeReservations, _snapshotContainers;
-    private readonly long? _legacyMaxBody, _legacyMaxTotal;
-    private readonly int? _legacyMaxFiles;
     private readonly int _orphanAge, _memoryThreshold;
-    private long _bytes, _metadata, _legacyBytes, _nextSweep;
-    private int _files, _legacyFiles;
+    private long _bytes, _metadata, _nextSweep;
+    private int _files;
     private bool _disposed;
     private long _inheritedBytes, _inheritedMetadata, _inheritedOwnerBytes;
     private int _inheritedFiles, _inheritedOwners;
     private readonly HashSet<string> _ownedPaths = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingFile> _pendingCleanup = new(StringComparer.Ordinal);
-    private readonly record struct PendingFile(long PhysicalBytes, long MetadataBytes, bool Legacy);
+    private readonly record struct PendingFile(long PhysicalBytes, long MetadataBytes);
     internal Func<string, FileStreamOptions, Stream> CreateFile { get; init; } = (path, options) => new FileStream(path, options);
     internal int MemoryThresholdBytes => _memoryThreshold;
     internal object QuotaGate => _gate;
@@ -62,8 +53,7 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
     public ProxyAuditSpool(ProxyAuditSpoolOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (options.MemoryThresholdBytes < 0 || options.MaxBodyBytes is <= 0 or > int.MaxValue
-            || options.MaxTotalBytes is <= 0 || options.MaxFiles is <= 0 || options.OrphanAgeSeconds <= 0)
+        if (options.MemoryThresholdBytes < 0 || options.OrphanAgeSeconds <= 0)
             throw new ArgumentOutOfRangeException(nameof(options));
         _directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Directory));
         _snapshotDirectory = Path.Combine(_directory, $"snapshot-{_snapshotInstance:N}");
@@ -71,8 +61,7 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
         _containerMetadataBytes = ContainerMetadataFor(_directory);
         _snapshotContainerMetadataBytes = ContainerMetadataFor(_snapshotDirectory);
         _snapshotOwnerMetadataBytes = OwnerMetadataFor(_snapshotDirectory);
-        _legacyMaxBody = options.MaxBodyBytes; _legacyMaxTotal = options.MaxTotalBytes;
-        _legacyMaxFiles = options.MaxFiles; _orphanAge = options.OrphanAgeSeconds;
+        _orphanAge = options.OrphanAgeSeconds;
         _memoryThreshold = options.MemoryThresholdBytes;
         try
         {
@@ -177,7 +166,7 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
         {
             _snapshotContainers--;
             if (!deleted)
-                _pendingCleanup[path] = new(physicalBytes, metadataBytes, Legacy: false);
+                _pendingCleanup[path] = new(physicalBytes, metadataBytes);
             else
             {
                 RefundSnapshot(physicalBytes, metadata: false);
@@ -364,13 +353,11 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
         var metadata = checked(_containerMetadataBytes + SnapshotStore.BufferMetadataBytes);
         lock (_gate)
         {
-            if (_legacyMaxFiles is { } files && _legacyFiles + _inheritedFiles >= files)
-                throw new IOException("Complete audit spool file quota exceeded.");
             _metadata = checked(_metadata + metadata);
-            _files++; _legacyFiles++; _ownedPaths.Add(path);
+            _files++; _ownedPaths.Add(path);
         }
         try { return new AuditFile(this, path, cancellationToken, metadata); }
-        catch { ReleaseLegacy(path, 0, 0, 0, metadata); throw; }
+        catch { ReleaseStaging(path, 0, 0, metadata); throw; }
     }
 
     int IProtocolAuditCapture.MemoryThresholdBytes => _memoryThreshold;
@@ -422,14 +409,10 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
         catch (IOException exception) { throw SnapshotPersistenceException.Wrap(exception); }
     }
 
-    private void ReserveLegacy(int count, long bodyLength, long physicalGrowth)
+    private void ReservePhysical(long physicalGrowth)
     {
         lock (_gate)
         {
-            if (_legacyMaxBody is { } body && count > body - bodyLength
-                || _legacyMaxTotal is { } total && count > total - _legacyBytes - _inheritedBytes)
-                throw new IOException("Complete audit spool byte quota exceeded; body was not truncated.");
-            _legacyBytes = checked(_legacyBytes + count);
             _bytes = checked(_bytes + physicalGrowth);
         }
     }
@@ -439,20 +422,19 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
         lock (_gate) _bytes -= bytes;
     }
 
-    private void ReleaseLegacy(string path, long logicalBytes, long physicalBytes, long memoryBytes, long metadataBytes)
+    private void ReleaseStaging(string path, long physicalBytes, long memoryBytes, long metadataBytes)
     {
         var deleted = DeleteOwnedPath(path);
         lock (_gate)
         {
-            _legacyBytes -= logicalBytes;
             if (!deleted)
             {
                 _bytes -= memoryBytes; // RAM is gone; the undeleted private file is still charged.
-                _pendingCleanup[path] = new(physicalBytes - memoryBytes, metadataBytes, Legacy: true);
+                _pendingCleanup[path] = new(physicalBytes - memoryBytes, metadataBytes);
                 return;
             }
             _bytes -= physicalBytes; _metadata -= metadataBytes;
-            _files--; _legacyFiles--; _ownedPaths.Remove(path);
+            _files--; _ownedPaths.Remove(path);
         }
     }
 
@@ -462,7 +444,7 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
         {
             if (!_pendingCleanup.Remove(path, out var pending)) return;
             _bytes -= pending.PhysicalBytes; _metadata -= pending.MetadataBytes;
-            _files--; if (pending.Legacy) _legacyFiles--;
+            _files--;
             _ownedPaths.Remove(path);
         }
     }
@@ -611,7 +593,7 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
         private Stream? _storage;
         private MemoryStream? _retiredMemory;
         private SnapshotLease? _lease;
-        private long _length, _logicalCharge, _diskCharge, _memoryCharge;
+        private long _length, _diskCharge, _memoryCharge;
         private int _readers, _memoryReaders;
         private bool _disposed, _sealed, _faulted, _retired;
 
@@ -624,7 +606,7 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
 
         private AuditFile(SnapshotLease ownedLease)
         {
-            _lease = ownedLease; _path = ownedLease.PathForTests;
+            _lease = ownedLease; _path = string.Empty;
             _length = ownedLease.Length; Hash = ownedLease.Hash; _sealed = true;
         }
 
@@ -636,8 +618,6 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
         }
 
         internal string Hash { get; private set; } = "";
-        internal string PathForTests => _path;
-
         internal void Seal()
         {
             lock (_gate)
@@ -713,8 +693,7 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
                 var growth = spill ? length
                     : memory is null ? buffer.Length
                     : length > memory.Capacity ? length : 0;
-                _owner!.ReserveLegacy(buffer.Length, _length, growth);
-                _logicalCharge = checked(_logicalCharge + buffer.Length);
+                _owner!.ReservePhysical(growth);
                 try
                 {
                     if (spill)
@@ -797,7 +776,7 @@ public sealed class ProxyAuditSpool : IProtocolAuditCapture, IDisposable
                 finally
                 {
                     _storage = null; _retiredMemory = null; _hash?.Dispose();
-                    _owner!.ReleaseLegacy(_path, _logicalCharge, checked(_diskCharge + _memoryCharge),
+                    _owner!.ReleaseStaging(_path, checked(_diskCharge + _memoryCharge),
                         _memoryCharge, _metadataBytes);
                 }
             }

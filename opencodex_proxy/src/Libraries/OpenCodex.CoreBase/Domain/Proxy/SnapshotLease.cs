@@ -16,7 +16,6 @@ public sealed class SnapshotLease : IDisposable
 
     public long Length { get; }
     public string Hash { get; }
-    internal string PathForTests { get { lock (_gate) return Buffer.PathForTests; } }
     private SnapshotBuffer Buffer => _buffer ?? throw new ObjectDisposedException(nameof(SnapshotLease));
 
     public SnapshotLease AddRef()
