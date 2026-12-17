@@ -10,17 +10,24 @@ public static partial class ProtocolConverter
     /// </summary>
     private static IList<CanonicalMessage> NormalizeFacadeCanonicalHistory(
         CanonicalRequest source, IReadOnlyDictionary<string, CanonicalMessage> nativeResults,
-        ToolWireNamePlan originalNames, ToolWireNamePlan plan)
+        ToolWireNamePlan originalNames, ToolWireNamePlan plan, bool mapDeveloperToSystem)
     {
         var systemParts = new List<string>();
         var history = new List<CanonicalMessage>();
         foreach (var message in source.Messages)
         {
             var role = CanonicalHistoryRole(message) ?? "user";
-            if (role is "system" or "developer")
+            if (role == "system" || role == "developer" && mapDeveloperToSystem)
             {
                 var text = StringifyContent(CanonicalHistoryContent(message) ?? string.Empty);
                 if (!string.IsNullOrEmpty(text)) systemParts.Add(text);
+                continue;
+            }
+            if (role == "developer")
+            {
+                var developerContent = NormalizeCanonicalHistoryContent(message.Content);
+                if (!IsEmptyChatContent(developerContent))
+                    history.Add(CreateCanonicalHistoryMessage("developer", developerContent));
                 continue;
             }
             if (role == "tool")

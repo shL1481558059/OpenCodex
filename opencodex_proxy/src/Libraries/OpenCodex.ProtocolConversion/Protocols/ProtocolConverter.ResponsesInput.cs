@@ -9,7 +9,8 @@ public static partial class ProtocolConverter
     /// </summary>
     internal static IList<CanonicalMessage> ReadCanonicalResponsesInputItem(
         object? item,
-        ToolWireNamePlan? toolWireNamePlan)
+        ToolWireNamePlan? toolWireNamePlan,
+        bool mapDeveloperToSystem = false)
     {
         if (item is string text)
         {
@@ -139,7 +140,7 @@ public static partial class ProtocolConverter
         }
 
         var role = GetString(inputItem, "role") ?? "user";
-        if (role == "developer")
+        if (role == "developer" && mapDeveloperToSystem)
         {
             role = "system";
         }

@@ -15,6 +15,7 @@ export const MULTI_AGENT_V2_AUTO = "auto";
 export interface CompatTexts {
   enable_apply_patch_prompt_compat: boolean;
   preserve_thinking_history: boolean;
+  map_developer_to_system: boolean;
   rename_params: string;
   drop_params: string;
   drop_tool_types: string;
@@ -100,6 +101,7 @@ export function createCompatTexts(compat: JsonObject | null | undefined = {}): C
   return {
     enable_apply_patch_prompt_compat: source.enable_apply_patch_prompt_compat === true,
     preserve_thinking_history: source.preserve_thinking_history === true,
+    map_developer_to_system: source.map_developer_to_system === true,
     rename_params: formatAssignmentMap(source.rename_params),
     drop_params: formatStringList(source.drop_params),
     drop_tool_types: formatStringList(source.drop_tool_types),
@@ -210,6 +212,9 @@ export function buildCompatPayload(draft: ChannelDraft, compatTexts: CompatTexts
     unsupported_params: parseStringList(compatTexts.unsupported_params)
   };
   const multiAgentV2Mode = compatTexts.multi_agent_v2_mode;
+  if (supportsMapDeveloperToSystem(draft.type)) {
+    compat.map_developer_to_system = compatTexts.map_developer_to_system === true;
+  }
   if (!isImagesChannel(draft) && multiAgentV2Mode && multiAgentV2Mode !== MULTI_AGENT_V2_AUTO) {
     compat.multi_agent_v2_mode = multiAgentV2Mode;
   }
@@ -239,6 +244,11 @@ export function supportsApplyPatchPromptCompat(channelType: string): boolean {
 /** chat/messages 渠道支持回传思考历史。 */
 export function supportsPreserveThinkingHistory(channelType: string): boolean {
   return channelType === "chat" || channelType === "messages";
+}
+
+/** 仅 chat 上游需要设置 developer 角色回退策略。 */
+export function supportsMapDeveloperToSystem(channelType: string): boolean {
+  return channelType === "chat";
 }
 
 /** 用保存请求体构建「发现模型」请求（后端按草稿探测上游）。 */

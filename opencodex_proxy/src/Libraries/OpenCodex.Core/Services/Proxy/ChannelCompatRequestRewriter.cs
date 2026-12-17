@@ -79,6 +79,12 @@ public static class ChannelCompatRequestRewriter
             result["_ocxp_preserve_thinking_history"] = true;
             details.Add("preserve_thinking_history:true");
         }
+
+        if (JsonDictionaryValue.Get(compat, "map_developer_to_system") is true)
+        {
+            result["_ocxp_map_developer_to_system"] = true;
+            details.Add("map_developer_to_system:true");
+        }
         return new ChannelCompatRewriteResult(result, details);
     }
 

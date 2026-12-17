@@ -26,7 +26,8 @@ public static class OpenCodexConfig
     public static readonly HashSet<string> CompatFields = new(StringComparer.Ordinal)
     {
         "enable_apply_patch_prompt_compat",
-       "preserve_thinking_history",
+        "preserve_thinking_history",
+        "map_developer_to_system",
        "rename_params",
         "drop_params",
         "drop_tool_types",

@@ -5,17 +5,29 @@ namespace OpenCodex.ProtocolConversion;
 
 public static partial class ProtocolConverter
 {
+    internal static CanonicalRequest ReadCanonicalRequest(
+        Dictionary<string, object?> payload, string protocol, IReadOnlyDictionary<string, object?>? compat,
+        ToolWireNamePlan? plan, IList<CanonicalToolDefinition>? canonicalTools, bool preserveWireValues = true) =>
+        ReadCanonicalRequest(payload, protocol, Messages, compat, plan, canonicalTools, preserveWireValues);
+
     /// <summary>
     /// 生产请求从协议局部字段直接生成 Canonical，不创建整份请求中间图。
     /// </summary>
     internal static CanonicalRequest ReadCanonicalRequest(
-        Dictionary<string, object?> payload, string protocol, IReadOnlyDictionary<string, object?>? compat,
+        Dictionary<string, object?> payload, string protocol, string targetProtocol,
+        IReadOnlyDictionary<string, object?>? compat,
         ToolWireNamePlan? plan, IList<CanonicalToolDefinition>? canonicalTools, bool preserveWireValues = true)
     {
         var source = ReadRequestProtocolKind(protocol);
+        var mapDeveloperToSystem = targetProtocol == Messages
+            || targetProtocol == Chat
+                && (compat is not null
+                    && compat.TryGetValue("map_developer_to_system", out var configuredMapDeveloperToSystem)
+                    && configuredMapDeveloperToSystem is true
+                    || IsTruthy(GetValue(payload, "_ocxp_map_developer_to_system")));
         object messages = source switch
         {
-            ProtocolKind.Responses => ReadCanonicalResponsesRequestHistory(payload, plan),
+            ProtocolKind.Responses => ReadCanonicalResponsesRequestHistory(payload, plan, mapDeveloperToSystem),
             ProtocolKind.Messages => ReadCanonicalMessagesRequestHistory(payload),
             _ => ReadChatRequestHistory(payload)
         };
@@ -25,9 +37,15 @@ public static partial class ProtocolConverter
             ProtocolKind.Messages => ReadCanonicalMessagesRequestTools(GetValue(payload, "tools"), GetValue(payload, "mcp_servers")),
             _ => canonicalTools ?? ReadCanonicalResponsesRequestTools(payload, compat)
         };
+        var parameters = CopyCommonRequestParams(payload, protocol);
+        if (targetProtocol == Chat && mapDeveloperToSystem)
+        {
+            parameters["_ocxp_map_developer_to_system"] = true;
+        }
+
         return CanonicalModelMapper.FromRequestFields(
             GetValue(payload, "model"), messages, tools, GetValue(payload, "tool_choice"),
-            CopyCommonRequestParams(payload, protocol), source, preserveWireValues);
+            parameters, source, preserveWireValues);
     }
 
     /// <summary>
@@ -43,7 +61,7 @@ public static partial class ProtocolConverter
         {
             ProtocolKind.Chat => CanonicalModelMapper.ReadRequestMessages(rawChat!, preserveWireValues: true),
             ProtocolKind.Messages => ReadCanonicalMessagesRequestHistory(owned),
-            _ => ReadCanonicalResponsesRequestHistory(owned, null)
+            _ => ReadCanonicalResponsesRequestHistory(owned, null, mapDeveloperToSystem: false)
         };
         IList<CanonicalToolDefinition> tools = source switch
         {
@@ -118,7 +136,7 @@ public static partial class ProtocolConverter
     /// Responses 历史只生成一次类型消息，依次修复工具关联、合并系统消息和追加 plan-mode 指令。
     /// </summary>
     private static IList<CanonicalMessage> ReadCanonicalResponsesRequestHistory(
-        Dictionary<string, object?> payload, ToolWireNamePlan? plan)
+        Dictionary<string, object?> payload, ToolWireNamePlan? plan, bool mapDeveloperToSystem)
     {
         var messages = new List<CanonicalMessage>();
         var instructions = GetValue(payload, "instructions");
@@ -131,7 +149,8 @@ public static partial class ProtocolConverter
         }
         else if (TryAsList(rawInput, out var items))
         {
-            foreach (var item in items) messages.AddRange(ReadCanonicalResponsesInputItem(item, plan));
+            foreach (var item in items)
+                messages.AddRange(ReadCanonicalResponsesInputItem(item, plan, mapDeveloperToSystem));
         }
         else
         {

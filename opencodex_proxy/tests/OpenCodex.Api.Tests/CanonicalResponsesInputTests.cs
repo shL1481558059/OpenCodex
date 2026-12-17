@@ -30,7 +30,7 @@ public sealed class CanonicalResponsesInputTests
         """[{"role":"assistant","content":"","reasoning_content":"think"}]""")]
     [InlineData("""{"type":"reasoning","summary":[]}""", "[]")]
     [InlineData("""{"type":"message","role":"developer","content":[{"type":"input_text","text":"hello"}]}""",
-        """[{"role":"system","content":"hello"}]""")]
+        """[{"role":"developer","content":"hello"}]""")]
     [InlineData("""{"type":"message","role":"user","content":[]}""", "[]")]
     [InlineData("""{"type":"future_item"}""", "[]")]
     [InlineData("""{"type":"future_item","tag":17}""",

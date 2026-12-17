@@ -374,6 +374,161 @@ public sealed partial class ProxyCompatibilityTests : IClassFixture<OpenCodexApi
     }
 
     [Fact]
+    public void ConvertRequest_ResponsesDeveloperFollowUpPreservesPrefixByDefault()
+    {
+        var payload = ResponsesDeveloperFollowUpRequest();
+
+        var converted = ProtocolConverter.ConvertRequest(
+            payload, ProtocolConverter.Responses, ProtocolConverter.Chat, "upstream");
+
+        var messages = Assert.IsType<List<object?>>(converted["messages"])
+            .Select(item => Assert.IsType<Dictionary<string, object?>>(item))
+            .ToList();
+        Assert.Equal(3, messages.Count);
+        Assert.Equal("system", messages[0]["role"]);
+        Assert.Equal("base system", messages[0]["content"]);
+        Assert.Equal("user", messages[1]["role"]);
+        Assert.Equal("existing conversation", messages[1]["content"]);
+        Assert.Equal("developer", messages[2]["role"]);
+        Assert.Equal("follow-up direction", messages[2]["content"]);
+        Assert.Equal("stable-cache-key", converted["prompt_cache_key"]);
+        Assert.False(converted.ContainsKey("_ocxp_map_developer_to_system"));
+    }
+
+    [Fact]
+    public void ConvertRequest_ResponsesDeveloperFallbackMapsToSystemWhenConfigured()
+    {
+        var payload = ResponsesDeveloperFollowUpRequest();
+        var rewritten = ChannelCompatRequestRewriter.Apply(
+            payload,
+            new Dictionary<string, object?> { ["map_developer_to_system"] = true });
+
+        Assert.True(rewritten.Payload.ContainsKey("_ocxp_map_developer_to_system"));
+
+        var converted = ProtocolConverter.ConvertRequest(
+            rewritten.Payload, ProtocolConverter.Responses, ProtocolConverter.Chat, "upstream");
+
+        var messages = Assert.IsType<List<object?>>(converted["messages"])
+            .Select(item => Assert.IsType<Dictionary<string, object?>>(item))
+            .ToList();
+        Assert.Equal(2, messages.Count);
+        Assert.Equal("system", messages[0]["role"]);
+        Assert.Equal("base system\n\nfollow-up direction", messages[0]["content"]);
+        Assert.Equal("user", messages[1]["role"]);
+        Assert.False(converted.ContainsKey("_ocxp_map_developer_to_system"));
+    }
+
+    [Fact]
+    public void ConvertRequest_ResponsesToMessagesKeepsSystemFallbackByDefault()
+    {
+        var payload = ResponsesDeveloperFollowUpRequest();
+
+        var converted = ProtocolConverter.ConvertRequest(
+            payload, ProtocolConverter.Responses, ProtocolConverter.Messages, "upstream");
+
+        Assert.Equal("base system\n\nfollow-up direction", converted["system"]);
+        var messages = Assert.IsType<List<object?>>(converted["messages"])
+            .Select(item => Assert.IsType<Dictionary<string, object?>>(item))
+            .ToList();
+        Assert.Single(messages);
+        Assert.Equal("user", messages[0]["role"]);
+        var content = Assert.IsType<List<object?>>(messages[0]["content"]);
+        Assert.Equal("existing conversation",
+            Assert.IsType<Dictionary<string, object?>>(Assert.Single(content))["text"]);
+    }
+
+    [Fact]
+    public void ConvertRequest_ResponsesToResponsesKeepsNativeDeveloperRole()
+    {
+        var payload = ResponsesDeveloperFollowUpRequest();
+        var compat = new Dictionary<string, object?> { ["map_developer_to_system"] = true };
+
+        var converted = ProtocolConverter.ConvertRequest(
+            payload, ProtocolConverter.Responses, ProtocolConverter.Responses, "upstream", compat);
+
+        var input = Assert.IsType<List<object?>>(converted["input"])
+            .Select(item => Assert.IsType<Dictionary<string, object?>>(item))
+            .ToList();
+        var developer = Assert.Single(input, item => item.GetValueOrDefault("role") as string == "developer");
+        var developerContent = Assert.IsType<List<object?>>(developer["content"]);
+        Assert.Equal("input_text", Assert.IsType<Dictionary<string, object?>>(Assert.Single(developerContent))["type"]);
+        Assert.Equal("follow-up direction",
+            Assert.IsType<Dictionary<string, object?>>(Assert.Single(developerContent))["text"]);
+    }
+
+    [Fact]
+    public void ConvertRequest_SameProtocolPreservesDeveloperRoleByDefault()
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["model"] = "local",
+            ["messages"] = new List<object?>
+            {
+                new Dictionary<string, object?> { ["role"] = "developer", ["content"] = "guidance" }
+            }
+        };
+
+        var converted = ProtocolConverter.ConvertRequest(
+            payload, ProtocolConverter.Chat, ProtocolConverter.Chat, "upstream");
+
+        var message = Assert.IsType<Dictionary<string, object?>>(
+            Assert.Single(Assert.IsType<List<object?>>(converted["messages"])));
+        Assert.Equal("developer", message["role"]);
+    }
+
+    [Fact]
+    public void ConvertRequest_SameProtocolFallbackDoesNotForwardInternalMarker()
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["model"] = "local",
+            ["messages"] = new List<object?>
+            {
+                new Dictionary<string, object?> { ["role"] = "developer", ["content"] = "guidance" }
+            }
+        };
+        var rewritten = ChannelCompatRequestRewriter.Apply(
+            payload,
+            new Dictionary<string, object?> { ["map_developer_to_system"] = true });
+
+        var converted = ProtocolConverter.ConvertRequest(
+            rewritten.Payload, ProtocolConverter.Chat, ProtocolConverter.Chat, "upstream");
+
+        Assert.False(converted.ContainsKey("_ocxp_map_developer_to_system"));
+        var message = Assert.IsType<Dictionary<string, object?>>(
+            Assert.Single(Assert.IsType<List<object?>>(converted["messages"])));
+        Assert.Equal("system", message["role"]);
+    }
+
+    private static Dictionary<string, object?> ResponsesDeveloperFollowUpRequest() => new()
+    {
+        ["model"] = "local",
+        ["instructions"] = "base system",
+        ["prompt_cache_key"] = "stable-cache-key",
+        ["input"] = new List<object?>
+        {
+            new Dictionary<string, object?>
+            {
+                ["type"] = "message",
+                ["role"] = "user",
+                ["content"] = new List<object?>
+                {
+                    new Dictionary<string, object?> { ["type"] = "input_text", ["text"] = "existing conversation" }
+                }
+            },
+            new Dictionary<string, object?>
+            {
+                ["type"] = "message",
+                ["role"] = "developer",
+                ["content"] = new List<object?>
+                {
+                    new Dictionary<string, object?> { ["type"] = "input_text", ["text"] = "follow-up direction" }
+                }
+            }
+        }
+    };
+
+    [Fact]
     public void ChannelCompatRequestRewriter_DropToolTypes_RemovesResponsesInputTools()
     {
         var payload = new Dictionary<string, object?>
@@ -724,11 +879,15 @@ public sealed partial class ProxyCompatibilityTests : IClassFixture<OpenCodexApi
         var system = Assert.IsType<Dictionary<string, object?>>(messages[0]);
         Assert.Equal("system", system["role"]);
         var systemContent = Assert.IsType<string>(system["content"]);
-        Assert.Contains("base system\n\nUse <proposed_plan>", systemContent);
+        Assert.Contains("base system", systemContent);
         Assert.Contains("You are currently in Codex Plan Mode.", systemContent);
         Assert.Contains("</proposed_plan>", systemContent);
 
-        var user = Assert.IsType<Dictionary<string, object?>>(messages[1]);
+        var developer = Assert.IsType<Dictionary<string, object?>>(messages[1]);
+        Assert.Equal("developer", developer["role"]);
+        Assert.Equal("Use <proposed_plan> for official plans.", developer["content"]);
+
+        var user = Assert.IsType<Dictionary<string, object?>>(messages[2]);
         Assert.Equal("user", user["role"]);
         Assert.Equal("plan it", user["content"]);
     }

@@ -11,8 +11,8 @@ public sealed class CanonicalChatOutputTests
     [Theory]
     [InlineData(null, null)]
     [InlineData(17, 17)]
-    [InlineData("developer", "system")]
-    public void ChatKeepsRawRoleExceptDeveloper(object? role, object? expected)
+    [InlineData("developer", "developer")]
+    public void ChatKeepsRawRoleByDefault(object? role, object? expected)
     {
         var request = new CanonicalRequest
         {

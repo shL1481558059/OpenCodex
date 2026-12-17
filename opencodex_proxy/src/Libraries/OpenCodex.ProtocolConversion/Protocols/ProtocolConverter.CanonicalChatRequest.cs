@@ -26,6 +26,8 @@ public static partial class ProtocolConverter
         var messages = ListValue(result, "messages");
         var preserveThinking = IsTruthy(GetValue(result, "_ocxp_preserve_thinking_history"));
         result.Remove("_ocxp_preserve_thinking_history");
+        var mapDeveloperToSystem = IsTruthy(GetValue(result, "_ocxp_map_developer_to_system"));
+        result.Remove("_ocxp_map_developer_to_system");
         foreach (var typed in request.Messages)
         {
             var content = CanonicalModelMapper.WriteContent(typed.Content);
@@ -53,7 +55,8 @@ public static partial class ProtocolConverter
             if (typed.ToolCalls?.Any(call => call.NativeType == "mcp") == true
                 || role == "tool" && typed.NativeType == "mcp")
                 throw new BadRequestException("native MCP history cannot be represented by Chat Completions; use Responses or Messages protocol");
-            if (GetString(converted, "role") == "developer") converted["role"] = "system";
+            if (mapDeveloperToSystem && GetString(converted, "role") == "developer")
+                converted["role"] = "system";
             messages.Add(converted);
         }
         var tools = CanonicalToolsToChat(request.Tools, plan);

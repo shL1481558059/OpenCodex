@@ -56,6 +56,26 @@
           </div>
          </el-form-item>
        </el-col>
+        <el-col v-if="supportsMapDeveloperToSystem(channelDraft.type)" :span="24">
+          <el-form-item>
+            <template #label>
+              <span class="form-label-with-tip">
+                <span>将 developer 映射为 system</span>
+                <el-tooltip
+                  content="默认保留 developer 角色及其历史位置。仅当 Chat 上游不支持 developer 角色时开启；开启后会合并为 system 消息，可能改变提示词缓存前缀。"
+                  placement="top"
+                >
+                  <el-icon class="form-label-tip"><Warning /></el-icon>
+                </el-tooltip>
+              </span>
+            </template>
+            <el-switch
+              v-model="compatTexts.map_developer_to_system"
+              active-text="开启"
+              inactive-text="关闭"
+            />
+          </el-form-item>
+        </el-col>
         <el-col :span="12">
           <el-form-item label="名称">
             <el-input v-model="channelDraft.name" />
@@ -342,6 +362,7 @@ import type { DialogBeforeCloseFn } from "element-plus";
 import { Delete, Plus, Warning } from "@element-plus/icons-vue";
 import {
   supportsApplyPatchPromptCompat,
+  supportsMapDeveloperToSystem,
   supportsPreserveThinkingHistory,
   type ChannelDraft,
   type CompatTexts,

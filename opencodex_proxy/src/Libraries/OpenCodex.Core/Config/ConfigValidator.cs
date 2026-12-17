@@ -268,6 +268,12 @@ public static class ConfigValidator
             throw new ConfigException($"{label}.preserve_thinking_history must be a boolean");
         }
 
+        var mapDeveloperToSystem = GetValue(compat, "map_developer_to_system", false);
+        if (mapDeveloperToSystem is not bool)
+        {
+            throw new ConfigException($"{label}.map_developer_to_system must be a boolean");
+        }
+
         var multiAgentV2Mode = ConfigValue.PythonString(GetValue(compat, "multi_agent_v2_mode", string.Empty))
             .Trim()
             .ToLowerInvariant();

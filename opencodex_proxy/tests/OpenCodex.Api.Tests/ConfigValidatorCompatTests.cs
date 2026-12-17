@@ -67,6 +67,44 @@ public sealed class ConfigValidatorCompatTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ValidateChannel_MapDeveloperToSystem_IsAccepted(bool enabled)
+    {
+        var channel = ChannelWithCompat(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["map_developer_to_system"] = enabled
+        });
+
+        var validated = ConfigValidator.ValidateChannel(channel);
+
+        var compat = Assert.IsType<Dictionary<string, object?>>(validated["compat"]);
+        Assert.Equal(enabled, compat["map_developer_to_system"]);
+    }
+
+    [Fact]
+    public void ValidateChannel_MapDeveloperToSystemDefaultsToDisabled()
+    {
+        var validated = ConfigValidator.ValidateChannel(ChannelWithCompat(new(StringComparer.Ordinal)));
+
+        var compat = Assert.IsType<Dictionary<string, object?>>(validated["compat"]);
+        Assert.False(compat.ContainsKey("map_developer_to_system"));
+    }
+
+    [Fact]
+    public void ValidateChannel_MapDeveloperToSystemRejectsNonBoolean()
+    {
+        var channel = ChannelWithCompat(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["map_developer_to_system"] = "true"
+        });
+
+        var error = Assert.Throws<ConfigException>(() => ConfigValidator.ValidateChannel(channel));
+
+        Assert.Contains("map_developer_to_system must be a boolean", error.Message);
+    }
+
+    [Theory]
     [InlineData("auto")]
     [InlineData("context_pool")]
     [InlineData("passthrough")]

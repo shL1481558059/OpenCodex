@@ -19,6 +19,13 @@ public static partial class ProtocolConverter
         var choice = ProtocolJson.ToObject(request.ToolChoice);
         var sourceProtocol = request.SourceProtocol?.ToWireValue();
         var targetProtocol = target.ToWireValue();
+        if (target == ProtocolKind.Chat
+            && compat is not null
+            && compat.TryGetValue("map_developer_to_system", out var mapDeveloperToSystem)
+            && mapDeveloperToSystem is true)
+        {
+            parameters["_ocxp_map_developer_to_system"] = true;
+        }
         ValidateCanonicalRequestSemanticCompatibility(parameters, sourceProtocol, targetProtocol);
         if (sourceProtocol == Chat && targetProtocol == Chat)
             return ConvertSameFacadeChatRequest(

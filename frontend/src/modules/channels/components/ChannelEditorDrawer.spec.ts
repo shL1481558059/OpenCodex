@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
-import ElementPlus, { ElButton, ElDrawer, ElFormItem, ElInput, ElInputNumber, ElSwitch, ElTable } from "element-plus";
+import ElementPlus, { ElButton, ElDrawer, ElFormItem, ElInput, ElInputNumber, ElSwitch, ElTable, ElTooltip } from "element-plus";
 import {
   createCompatTexts,
   defaultChannel,
@@ -129,6 +129,26 @@ describe("ChannelEditorDrawer", () => {
     expect(wrapper.text()).toContain("Responses WS 模式");
     expect(wrapper.text()).not.toContain("保留思考历史 (preserve_thinking_history)");
     expect(wrapper.text()).not.toContain("兼容 apply_patch 提示词");
+  });
+
+  it("developer 回退开关默认关闭，且仅对 Chat 渠道显示", async () => {
+    const { wrapper, draft, compat } = await render();
+    const field = () => wrapper.findAllComponents(ElFormItem)
+      .find(item => item.text().includes("将 developer 映射为 system"))!;
+    const toggle = field().findComponent(ElSwitch);
+
+    expect(toggle.props("modelValue")).toBe(false);
+    expect(field().findComponent(ElTooltip).props("content"))
+      .toContain("默认保留 developer 角色及其历史位置");
+    toggle.vm.$emit("update:modelValue", true);
+    expect(compat.map_developer_to_system).toBe(true);
+
+    draft.type = "messages";
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("将 developer 映射为 system");
+    draft.type = "chat";
+    await flushPromises();
+    expect(field().findComponent(ElSwitch).props("modelValue")).toBe(true);
   });
 
   it("发现、批量、取消和保存只发出命令，loading 保持", async () => {

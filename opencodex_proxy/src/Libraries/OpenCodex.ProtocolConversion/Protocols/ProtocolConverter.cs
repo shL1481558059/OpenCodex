@@ -222,10 +222,24 @@ public static partial class ProtocolConverter
            converted["model"] = upstreamModel;
            if (sourceProtocol == targetProtocol)
            {
+               var mapDeveloperToSystem = targetProtocol == Chat
+                   && (compat is not null
+                       && compat.TryGetValue("map_developer_to_system", out var configuredMapDeveloperToSystem)
+                       && configuredMapDeveloperToSystem is true
+                       || IsTruthy(GetValue(converted, "_ocxp_map_developer_to_system")));
+               converted.Remove("_ocxp_map_developer_to_system");
                if (sourceProtocol != Responses)
                {
                    SanitizeRequestToolSchemas(converted, targetProtocol);
                    SanitizeRequestToolChoiceConsistency(converted);
+               }
+               if (mapDeveloperToSystem)
+               {
+                   foreach (var item in ListValue(converted, "messages"))
+                   {
+                       if (TryAsObject(item, out var message) && GetString(message, "role") == "developer")
+                           message["role"] = "system";
+                   }
                }
                return new RequestConversionResult(converted, null);
            }
@@ -239,7 +253,8 @@ public static partial class ProtocolConverter
             Dictionary<string, object?> result;
             if (targetProtocol is Chat or Responses or Messages)
             {
-                var request = ReadCanonicalRequest(converted, sourceProtocol, compat, toolWireNamePlan, canonicalTools);
+                var request = ReadCanonicalRequest(
+                    converted, sourceProtocol, targetProtocol, compat, toolWireNamePlan, canonicalTools);
                 result = targetProtocol switch
                 {
                     Chat => RenderCanonicalChatRequest(request, toolWireNamePlan, preserveExtensions: false),
@@ -250,7 +265,8 @@ public static partial class ProtocolConverter
             else
             {
                 // 仍先读取来源再报告目标错误，不为错误路径维护第二套请求图。
-                _ = ReadCanonicalRequest(converted, sourceProtocol, compat, toolWireNamePlan, canonicalTools);
+                _ = ReadCanonicalRequest(
+                    converted, sourceProtocol, targetProtocol, compat, toolWireNamePlan, canonicalTools);
                 throw new BadRequestException($"unsupported target protocol: {targetProtocol}");
             }
             SanitizeRequestToolChoiceConsistency(result);

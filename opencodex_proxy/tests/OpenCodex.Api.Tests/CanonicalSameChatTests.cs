@@ -22,7 +22,7 @@ public sealed class CanonicalSameChatTests
         var before = JsonSerializer.Serialize(request);
         var result = new ProtocolConversionFacade().ConvertRequest(request, ProtocolKind.Chat, "upstream");
         var message = Message(result);
-        Assert.Equal("system", message["role"]);
+        Assert.Equal("developer", message["role"]);
         Assert.Equal("hidden", message["reasoning_content"]);
         Assert.Equal("opaque", message["anthropic_thinking_encrypted"]);
         Assert.Equal(true, message["is_error"]);

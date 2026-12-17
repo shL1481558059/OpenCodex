@@ -5,6 +5,7 @@ import {
   createCompatTexts,
   defaultChannel,
   supportsApplyPatchPromptCompat,
+  supportsMapDeveloperToSystem,
   supportsPreserveThinkingHistory,
   toChannelDraft,
   validateChannelDraft
@@ -114,6 +115,37 @@ describe("createCompatTexts / buildChannelFromDraft 兼容字段", () => {
     );
     expect(payload.compat).not.toHaveProperty("multi_agent_v2_mode");
     expect(payload.compat).not.toHaveProperty("rename_params");
+  });
+
+  it("developer 角色回退默认关闭，且仅由 chat 渠道保存", () => {
+    const defaults = createCompatTexts();
+    expect(defaults.map_developer_to_system).toBe(false);
+    expect(supportsMapDeveloperToSystem("chat")).toBe(true);
+    expect(supportsMapDeveloperToSystem("responses")).toBe(false);
+
+    const chatPayload = buildChannelFromDraft(validDraft(), defaults, "{}");
+    expect(chatPayload.compat?.map_developer_to_system).toBe(false);
+
+    const enabledPayload = buildChannelFromDraft(
+      validDraft(),
+      { ...defaults, map_developer_to_system: true },
+      "{}"
+    );
+    expect(enabledPayload.compat?.map_developer_to_system).toBe(true);
+
+    const responsesPayload = buildChannelFromDraft(
+      { ...validDraft(), type: "responses" },
+      { ...defaults, map_developer_to_system: true },
+      "{}"
+    );
+    expect(responsesPayload.compat).not.toHaveProperty("map_developer_to_system");
+
+    const imagesPayload = buildChannelFromDraft(
+      { ...validDraft(), type: "images" },
+      { ...defaults, map_developer_to_system: true },
+      "{}"
+    );
+    expect(imagesPayload.compat).not.toHaveProperty("map_developer_to_system");
   });
 });
 

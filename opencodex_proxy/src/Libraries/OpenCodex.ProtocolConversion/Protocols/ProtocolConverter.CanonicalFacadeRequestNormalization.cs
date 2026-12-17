@@ -28,7 +28,13 @@ public static partial class ProtocolConverter
         _ = IndexFacadeRequestCalls(source);
         var tools = NormalizePreparedCanonicalTools(preparedTools, compat);
         var plan = BuildResponsesToolWireNamePlan(tools);
-        var history = NormalizeFacadeCanonicalHistory(source, nativeResults, originalNames, plan);
+        var mapDeveloperToSystem = target == ProtocolKind.Messages
+            || target == ProtocolKind.Chat
+                && compat is not null
+                && compat.TryGetValue("map_developer_to_system", out var configuredMapDeveloperToSystem)
+                && configuredMapDeveloperToSystem is true;
+        var history = NormalizeFacadeCanonicalHistory(
+            source, nativeResults, originalNames, plan, mapDeveloperToSystem);
         var model = source.WireModel is { } rawModel ? rawModel.Value : source.Model;
         return (CanonicalModelMapper.FromRequestFields(
             model, history, tools, projectedChoice, CopyCommonRequestParams(parameters, Responses), source.SourceProtocol,
