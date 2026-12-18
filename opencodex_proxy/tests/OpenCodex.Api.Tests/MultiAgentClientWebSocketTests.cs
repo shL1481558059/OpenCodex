@@ -298,6 +298,102 @@ public sealed class MultiAgentClientWebSocketTests
     }
 
     [Fact]
+    public async Task NativeWebSocketInterruptDuringToolArgumentsCanContinueWithPreviousResponseId()
+    {
+        const string interruptedResponseId = "resp_disconnected_tool_stream";
+        const string partialArguments = "partially emitted tool arguments";
+        var modelStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+
+        async IAsyncEnumerable<D> InterruptedStream(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        {
+            yield return new D
+            {
+                ["type"] = "response.created",
+                ["response"] = new D
+                {
+                    ["id"] = interruptedResponseId,
+                    ["object"] = "response",
+                    ["status"] = "in_progress",
+                    ["model"] = "fake",
+                    ["output"] = new List<object?>()
+                }
+            };
+            yield return new D
+            {
+                ["type"] = "response.custom_tool_call_input.delta",
+                ["output_index"] = 0,
+                ["item_id"] = "unfinished-call",
+                ["delta"] = partialArguments
+            };
+            await Task.Yield();
+            modelStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        }
+
+        using var root = Root(async ctx =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+                return await Stream(ctx, InterruptedStream(ctx.CancellationToken));
+            return await Stream(ctx, Events(Terminal(Message("FOLLOWUP COMPLETED"))));
+        });
+
+        var socket = root.Socket();
+        var operation = root.Service.ResponsesWebSocket();
+        try
+        {
+            var create = ClientRequest();
+            create["type"] = "response.create";
+            socket.ClientSend(create);
+            var created = (D)(await socket.Until("response.created", root.Lifetime.Token))["response"]!;
+            Assert.Equal(interruptedResponseId, created["id"]);
+            await modelStarted.Task.WaitAsync(root.Lifetime.Token);
+
+            socket.ClientSend(new D
+            {
+                ["type"] = "response.interrupt",
+                ["response_id"] = interruptedResponseId,
+                ["mode"] = "discard_partial_items"
+            });
+            var accepted = await socket.Until("response.interrupt.accepted", root.Lifetime.Token);
+            Assert.Equal(interruptedResponseId, accepted["response_id"]);
+            var incomplete = (D)(await socket.Until("response.incomplete", root.Lifetime.Token))["response"]!;
+            Assert.Equal(interruptedResponseId, incomplete["id"]);
+            Assert.Equal("incomplete", incomplete["status"]);
+            Assert.Equal("interrupted",
+                JsonDictionaryValue.String(JsonDictionaryValue.Object(incomplete, "incomplete_details", WebSearchPayload.DeepCopyObject), "reason"));
+
+            var followup = Continue(new D { ["id"] = interruptedResponseId }, new D
+            {
+                ["type"] = "message",
+                ["role"] = "user",
+                ["content"] = "also check the other class libraries"
+            });
+            followup["type"] = "response.create";
+            socket.ClientSend(followup);
+
+            var completed = (D)(await socket.Until("response.completed", root.Lifetime.Token))["response"]!;
+            Assert.Equal("completed", completed["status"]);
+            Assert.Contains("FOLLOWUP COMPLETED", JsonSerializer.Serialize(completed));
+            Assert.Equal(2, calls);
+
+            var continuationPayload = Assert.IsType<D>(root.FakeEndpoint.Calls.Last().Payload);
+            var continuationInput = WebSearchPayload.JsonDumps(continuationPayload["input"]);
+            Assert.Contains("root task", continuationInput, StringComparison.Ordinal);
+            Assert.Contains("also check the other class libraries", continuationInput, StringComparison.Ordinal);
+            Assert.DoesNotContain(partialArguments, continuationInput, StringComparison.Ordinal);
+            Assert.DoesNotContain("unfinished-call", continuationInput, StringComparison.Ordinal);
+            Assert.DoesNotContain("previous_response_id", continuationPayload.Keys);
+        }
+        finally
+        {
+            socket.ClientClose();
+            await operation;
+        }
+    }
+
+    [Fact]
     public async Task HttpSpawnAllowsBoundWebSocketChildWhoseModelHasNoCatalogFlag()
     {
         using var root = Root(ctx => Stream(ctx, Events(Terminal(Spawn("spawn_a", "audit", "child-model", "audit")))));

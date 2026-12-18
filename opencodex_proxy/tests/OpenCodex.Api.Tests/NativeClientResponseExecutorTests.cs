@@ -504,6 +504,55 @@ public sealed class NativeClientResponseExecutorTests : IDisposable
         Assert.Equal("fresh-response", next["id"]);
     }
 
+    [Fact]
+    public async Task CancellationDuringToolArgumentStreamRemainsAvailableAsIncompleteContinuation()
+    {
+        var (store, session, executor) = await Setup();
+        var request = Request();
+        var events = new List<D>();
+        using var stop = new CancellationTokenSource();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => executor.ExecuteAsync(
+            session, request, "interrupted-turn", async (_, emit, ct) =>
+            {
+                await emit(new()
+                {
+                    ["type"] = "response.created",
+                    ["response"] = new D { ["id"] = "interrupted-response", ["status"] = "in_progress" }
+                }, ct);
+                await emit(new()
+                {
+                    ["type"] = "response.custom_tool_call_input.delta",
+                    ["output_index"] = 0,
+                    ["item_id"] = "pending-call",
+                    ["delta"] = "partial arguments"
+                }, ct);
+                stop.Cancel();
+                ct.ThrowIfCancellationRequested();
+                return Response("interrupted-response", Tool("pending-call"));
+            }, e => { events.Add(e); return Task.CompletedTask; }, stop.Token));
+
+        Assert.Contains(events, e => Type(e) == "response.created"
+            && JsonDictionaryValue.String(JsonDictionaryValue.Object(e, "response", WebSearchPayload.DeepCopyObject), "id")
+                == "interrupted-response");
+        Assert.DoesNotContain(events, e => Type(e) is "response.output_item.done" or "response.completed");
+
+        var continuation = await store.ProjectRequestAsync(session, new()
+        {
+            ["model"] = "test",
+            ["previous_response_id"] = "interrupted-response",
+            ["input"] = "clarify the request"
+        }, "followup-turn", default);
+
+        var input = JsonDictionaryValue.List(continuation.Payload, "input");
+        Assert.Equal(2, input.Count);
+        Assert.Contains("question", WebSearchPayload.JsonDumps(input), StringComparison.Ordinal);
+        Assert.Contains("clarify the request", WebSearchPayload.JsonDumps(input), StringComparison.Ordinal);
+        Assert.DoesNotContain("partial arguments", WebSearchPayload.JsonDumps(input), StringComparison.Ordinal);
+        Assert.DoesNotContain("pending-call", WebSearchPayload.JsonDumps(input), StringComparison.Ordinal);
+        Assert.False(continuation.Payload.ContainsKey("previous_response_id"));
+    }
+
     [Theory]
     [InlineData("response.custom_tool_call_input.delta")]
     [InlineData("response.custom_tool_call_input.done")]

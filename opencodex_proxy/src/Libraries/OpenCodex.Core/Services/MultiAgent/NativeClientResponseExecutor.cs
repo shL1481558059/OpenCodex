@@ -22,8 +22,10 @@ public sealed class NativeClientResponseExecutor(NativeClientSessionStore store,
         var responseId = "";
         var created = false;
         var inProgress = false;
+        var responseStarted = false;
         var buffering = false;
         var terminalSent = false;
+        var responseCommitted = false;
         var bufferedBytes = (streamingOptions ?? new()).MaxBufferedEventBytes;
         var snapshots = new SnapshotStore(auditSpool);
         using var reservation = snapshots.Reserve(lease.Token);
@@ -39,6 +41,8 @@ public sealed class NativeClientResponseExecutor(NativeClientSessionStore store,
             var copy = new D(value, StringComparer.Ordinal);
             copy["sequence_number"] = ++sequence;
             await emit(copy);
+            if (Text(copy, "type") is "response.created" or "response.in_progress")
+                responseStarted = true;
         }
 
         void CaptureId(D response)
@@ -158,6 +162,7 @@ public sealed class NativeClientResponseExecutor(NativeClientSessionStore store,
             if (projection.ReplayResponse is { } replay)
             {
                 CaptureId(replay);
+                responseCommitted = true;
                 await Publish(replay, true);
                 return replay;
             }
@@ -186,6 +191,7 @@ public sealed class NativeClientResponseExecutor(NativeClientSessionStore store,
                 // Incomplete tools never become executable output_item.done events.
                 lease.Token.ThrowIfCancellationRequested();
                 await store.CommitResponseAsync(session, projection, result, CancellationToken.None);
+                responseCommitted = true;
                 await EnsureStarted(result);
                 terminalSent = true;
                 await Send(new() { ["type"] = "response.incomplete", ["response"] = result });
@@ -208,10 +214,28 @@ public sealed class NativeClientResponseExecutor(NativeClientSessionStore store,
             lease.Token.ThrowIfCancellationRequested();
             // Once committing starts, a disconnect cannot leave a partially published tool batch.
             await store.CommitResponseAsync(session, projection, result, CancellationToken.None);
+            responseCommitted = true;
             await Publish(result, false);
             return result;
         }
-        catch (OperationCanceledException) when (lease.Token.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (lease.Token.IsCancellationRequested)
+        {
+            if (responseStarted && !terminalSent && !responseCommitted && responseId.Length > 0)
+            {
+                var interrupted = new D
+                {
+                    ["id"] = responseId,
+                    ["object"] = "response",
+                    ["created_at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    ["status"] = "incomplete",
+                    ["model"] = JsonDictionaryValue.String(projection.Payload, "model"),
+                    ["output"] = new List<object?>(),
+                    ["incomplete_details"] = new D { ["reason"] = "interrupted" }
+                };
+                await store.CommitResponseAsync(session, projection, interrupted, CancellationToken.None);
+            }
+            throw;
+        }
         catch (Exception error) when (!terminalSent)
         {
             if (responseId.Length == 0) responseId = "resp_native_" + Guid.NewGuid().ToString("N");
