@@ -44,6 +44,9 @@ jobs:
       - name: Run backend tests
         run: dotnet test opencodex_proxy/OpenCodex.sln --configuration Release
 
+      - name: Test blue-green deployment lifecycle
+        run: bash scripts/test_deploy_ocxp_dev.sh
+
   build:
     name: Build image
     needs: validate
@@ -147,7 +150,7 @@ jobs:
       NGINX_UPSTREAM_FILE: ${{ vars.NGINX_UPSTREAM_FILE }}
       HEALTH_TIMEOUT_SECONDS: ${{ vars.HEALTH_TIMEOUT_SECONDS }}
       HEALTH_POLL_INTERVAL_SECONDS: ${{ vars.HEALTH_POLL_INTERVAL_SECONDS }}
-      DRAIN_TIMEOUT_SECONDS: ${{ vars.DRAIN_TIMEOUT_SECONDS }}
+      DRAIN_TIMEOUT_SECONDS: "30"
       OBSERVE_TIMEOUT_SECONDS: ${{ vars.OBSERVE_TIMEOUT_SECONDS }}
       STOP_GRACE_SECONDS: ${{ vars.STOP_GRACE_SECONDS }}
       SMOKE_TEST_PATH: ${{ vars.SMOKE_TEST_PATH }}

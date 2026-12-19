@@ -30,7 +30,7 @@ cleanup() {
     fi
   fi
   if [ "$exit_status" -ne 0 ] && [ "${PRESERVE_SWITCH_ON_FAILURE:-0}" -eq 1 ]; then
-    echo "Deployment failed after traffic switch; keeping the new backend active and the old container available for continued draining" >&2
+    echo "Deployment failed while retiring an old backend; keeping the active backend selected for recovery" >&2
   fi
   if [ -n "${DOCKER_CONFIG_DIR:-}" ]; then
     rm -rf "$DOCKER_CONFIG_DIR"
@@ -62,8 +62,8 @@ REGISTRY_USERNAME="${REGISTRY_USERNAME:-}"
 HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-180}"
 HEALTH_POLL_INTERVAL_SECONDS="${HEALTH_POLL_INTERVAL_SECONDS:-5}"
 OBSERVE_TIMEOUT_SECONDS="${OBSERVE_TIMEOUT_SECONDS:-30}"
-DRAIN_TIMEOUT_SECONDS="${DRAIN_TIMEOUT_SECONDS:-300}"
-MIN_DRAIN_SECONDS="${MIN_DRAIN_SECONDS:-75}"
+DRAIN_TIMEOUT_SECONDS="${DRAIN_TIMEOUT_SECONDS:-30}"
+MIN_DRAIN_SECONDS="${MIN_DRAIN_SECONDS:-10}"
 CONNECTION_METRICS_PATH="${CONNECTION_METRICS_PATH:-/ops/connection-metrics}"
 CONNECTION_METRICS_TIMEOUT_SECONDS="${CONNECTION_METRICS_TIMEOUT_SECONDS:-5}"
 PUBLIC_HEALTH_TIMEOUT_SECONDS="${PUBLIC_HEALTH_TIMEOUT_SECONDS:-30}"
@@ -322,14 +322,13 @@ nginx_active_port() {
 
 read_active_connection_metrics() {
   local port="$1"
+  local timeout="${2:-$CONNECTION_METRICS_TIMEOUT_SECONDS}"
   local payload sse websocket
-  payload="$(curl --fail --silent --show-error --max-time "$CONNECTION_METRICS_TIMEOUT_SECONDS" \
+  payload="$(curl --fail --silent --show-error --max-time "$timeout" \
     "http://127.0.0.1:$port$CONNECTION_METRICS_PATH" 2>/dev/null | tr -d '\r\n')" || return 1
   sse="$(printf '%s' "$payload" | sed -nE 's/.*"activeSseConnections"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p' | head -n 1)"
   websocket="$(printf '%s' "$payload" | sed -nE 's/.*"activeWebSocketConnections"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p' | head -n 1)"
-  case "$sse:$websocket" in
-    ''*|*'':*) return 1 ;;
-  esac
+  if [ -z "$sse" ] || [ -z "$websocket" ]; then return 1; fi
   case "$sse$websocket" in *[!0-9]*) return 1 ;; esac
   printf '%s %s' "$sse" "$websocket"
 }
@@ -360,6 +359,49 @@ slot_connections_are_zero() {
   fi
   tcp_connections="$(count_tcp_connections "$container" "$container_port")" || return 1
   [ "$tcp_connections" -eq 0 ]
+}
+
+wait_for_legacy_drain() {
+  local container="$1"
+  local container_port="$2"
+  local started_at="$SECONDS"
+  local deadline=$((SECONDS + DRAIN_TIMEOUT_SECONDS))
+  local connections remaining sleep_seconds
+
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    connections="$(count_tcp_connections "$container" "$container_port")" || connections=-1
+    echo "Inactive legacy backend established connections=$connections (elapsed $((SECONDS - started_at))s)"
+    [ "$connections" = 0 ] && return 0
+    remaining=$((deadline - SECONDS))
+    sleep_seconds="$HEALTH_POLL_INTERVAL_SECONDS"
+    if [ "$sleep_seconds" -gt "$remaining" ]; then sleep_seconds="$remaining"; fi
+    sleep "$sleep_seconds"
+  done
+
+  connections="$(count_tcp_connections "$container" "$container_port")" || connections=-1
+  echo "Inactive legacy backend connections at deadline=$connections"
+  [ "$connections" = 0 ]
+}
+
+retire_container() {
+  local name="$1"
+  local grace_seconds="$2"
+  local context="$3"
+
+  if ! docker stop --time "$grace_seconds" "$name" >/dev/null; then
+    fail "Failed to stop $context container $name"
+  fi
+  if ! docker rm "$name" >/dev/null; then
+    fail "Failed to remove $context container $name after it stopped"
+  fi
+}
+
+force_retire_container() {
+  local name="$1"
+  local context="$2"
+
+  echo "Drain deadline expired; forcing retirement of $context container $name (5-second stop grace)" >&2
+  retire_container "$name" 5 "$context"
 }
 
 if [ -f "$STATE_FILE" ]; then
@@ -439,12 +481,14 @@ if [ "$target_name" != "$SERVICE_NAME" ] && container_running "$SERVICE_NAME"; t
     legacy_port="$(mapping_port "$APP_PORT_MAPPING")"
     [ "$legacy_port" != "$target_port" ] \
       || fail "Legacy container already owns candidate port $target_port; fix slot port mappings before deploying"
-  elif [ "$(count_tcp_connections "$SERVICE_NAME" "$(mapping_container_port "$APP_PORT_MAPPING")")" = 0 ]; then
-    echo "Removing drained legacy container $SERVICE_NAME"
-    docker stop --time "$STOP_GRACE_SECONDS" "$SERVICE_NAME" >/dev/null 2>&1 || true
-    docker rm "$SERVICE_NAME" >/dev/null 2>&1 || true
   else
-    fail "Legacy container $SERVICE_NAME is still draining connections; refusing to remove it"
+    legacy_container_port="$(mapping_container_port "$APP_PORT_MAPPING")"
+    if wait_for_legacy_drain "$SERVICE_NAME" "$legacy_container_port"; then
+      echo "Removing drained legacy container $SERVICE_NAME"
+      retire_container "$SERVICE_NAME" "$STOP_GRACE_SECONDS" "legacy"
+    else
+      force_retire_container "$SERVICE_NAME" "legacy"
+    fi
   fi
 fi
 mkdir -p "$DEPLOY_DIR/logs/$target_slot"
@@ -511,11 +555,23 @@ write_active_slot() {
   mv -f "$tmp" "$STATE_FILE"
 }
 
+write_active_image() {
+  local image="$1"
+  local tmp="$DEPLOY_DIR/.active-image.tmp.$$"
+  printf '%s\n' "$image" > "$tmp"
+  mv -f "$tmp" "$DEPLOY_DIR/.active-image"
+}
+
 restore_previous_slot_state() {
   if [ "$active_slot" = legacy ]; then
     rm -f "$STATE_FILE"
   else
     printf '%s\n' "$active_slot" > "$STATE_FILE"
+  fi
+  if [ -n "${previous_image:-}" ]; then
+    write_active_image "$previous_image"
+  else
+    rm -f "$DEPLOY_DIR/.active-image"
   fi
 }
 
@@ -555,14 +611,25 @@ if ! sudo -n nginx -s reload; then
 fi
 NGINX_SWITCH_STAGE=2
 switch_at=$SECONDS
+switch_deadline=$((switch_at + DRAIN_TIMEOUT_SECONDS))
 write_active_slot
+write_active_image "$IMAGE_REF"
 
 wait_for_public_health() {
   [ -n "$PUBLIC_HEALTH_URL" ] || return 0
   local deadline=$((SECONDS + PUBLIC_HEALTH_TIMEOUT_SECONDS))
+  local remaining request_timeout sleep_seconds
+  if [ "$deadline" -gt "$switch_deadline" ]; then deadline="$switch_deadline"; fi
   while [ "$SECONDS" -lt "$deadline" ]; do
-    curl --fail --silent --show-error --max-time 10 "$PUBLIC_HEALTH_URL" >/dev/null 2>&1 && return 0
-    sleep 1
+    remaining=$((deadline - SECONDS))
+    [ "$remaining" -gt 0 ] || break
+    request_timeout=10
+    if [ "$request_timeout" -gt "$remaining" ]; then request_timeout="$remaining"; fi
+    curl --fail --silent --show-error --max-time "$request_timeout" "$PUBLIC_HEALTH_URL" >/dev/null 2>&1 && return 0
+    sleep_seconds="$HEALTH_POLL_INTERVAL_SECONDS"
+    remaining=$((deadline - SECONDS))
+    if [ "$sleep_seconds" -gt "$remaining" ]; then sleep_seconds="$remaining"; fi
+    [ "$sleep_seconds" -gt 0 ] && sleep "$sleep_seconds"
   done
   return 1
 }
@@ -582,22 +649,36 @@ rollback_after_failed_switch() {
 wait_for_public_health || rollback_after_failed_switch "Public health check failed after switch"
 
 observe_deadline=$((SECONDS + OBSERVE_TIMEOUT_SECONDS))
+if [ "$observe_deadline" -gt "$switch_deadline" ]; then observe_deadline="$switch_deadline"; fi
 while [ "$SECONDS" -lt "$observe_deadline" ]; do
+  remaining=$((observe_deadline - SECONDS))
+  [ "$remaining" -gt 0 ] || break
   status="$(docker inspect --format '{{.State.Health.Status}}' "$target_name" 2>/dev/null || true)"
   if [ "$status" = unhealthy ] || [ "$status" = exited ] || [ "$status" = dead ]; then
     rollback_after_failed_switch "Candidate failed after traffic switch"
   fi
-  if [ -n "$PUBLIC_HEALTH_URL" ] && ! curl --fail --silent --show-error --max-time 10 "$PUBLIC_HEALTH_URL" >/dev/null 2>&1; then
-    rollback_after_failed_switch "Public health check failed during observation"
+  if [ -n "$PUBLIC_HEALTH_URL" ]; then
+    request_timeout=10
+    if [ "$request_timeout" -gt "$remaining" ]; then request_timeout="$remaining"; fi
+    if ! curl --fail --silent --show-error --max-time "$request_timeout" "$PUBLIC_HEALTH_URL" >/dev/null 2>&1; then
+      rollback_after_failed_switch "Public health check failed during observation"
+    fi
   fi
-  sleep "$HEALTH_POLL_INTERVAL_SECONDS"
+  remaining=$((observe_deadline - SECONDS))
+  sleep_seconds="$HEALTH_POLL_INTERVAL_SECONDS"
+  if [ "$sleep_seconds" -gt "$remaining" ]; then sleep_seconds="$remaining"; fi
+  [ "$sleep_seconds" -gt 0 ] && sleep "$sleep_seconds"
 done
 
-drain_deadline=$((switch_at + DRAIN_TIMEOUT_SECONDS))
+drain_deadline="$switch_deadline"
 drain_verified=0
 drain_zero_samples=0
 while [ "$SECONDS" -lt "$drain_deadline" ]; do
-  if old_metrics="$(read_active_connection_metrics "$active_port")"; then
+  remaining=$((drain_deadline - SECONDS))
+  [ "$remaining" -gt 0 ] || break
+  metrics_timeout="$CONNECTION_METRICS_TIMEOUT_SECONDS"
+  if [ "$metrics_timeout" -gt "$remaining" ]; then metrics_timeout="$remaining"; fi
+  if old_metrics="$(read_active_connection_metrics "$active_port" "$metrics_timeout")"; then
     read -r old_sse old_websocket <<< "$old_metrics"
     echo "Old backend active SSE=$old_sse WebSocket=$old_websocket (elapsed $((SECONDS - switch_at))s)"
     if [ "$old_sse" -eq 0 ] && [ "$old_websocket" -eq 0 ]; then
@@ -620,22 +701,26 @@ while [ "$SECONDS" -lt "$drain_deadline" ]; do
     drain_verified=1
     break
   fi
-  sleep "$HEALTH_POLL_INTERVAL_SECONDS"
+  remaining=$((drain_deadline - SECONDS))
+  sleep_seconds="$HEALTH_POLL_INTERVAL_SECONDS"
+  if [ "$sleep_seconds" -gt "$remaining" ]; then sleep_seconds="$remaining"; fi
+  [ "$sleep_seconds" -gt 0 ] && sleep "$sleep_seconds"
 done
 
+PRESERVE_SWITCH_ON_FAILURE=1
 if [ "$drain_verified" -eq 1 ]; then
-  docker stop --time "$STOP_GRACE_SECONDS" "$active_name" >/dev/null 2>&1 || true
-  docker rm "$active_name" >/dev/null 2>&1 || true
+  echo "Old backend drained; stopping $active_name gracefully"
+  retire_container "$active_name" "$STOP_GRACE_SECONDS" "old backend"
 else
-  DRAIN_UNCONFIRMED=1
-  echo "Drain was not confirmed within ${DRAIN_TIMEOUT_SECONDS}s; leaving old container $active_name running to avoid interrupting active connections" >&2
+  if old_metrics="$(read_active_connection_metrics "$active_port" 1)"; then
+    read -r old_sse old_websocket <<< "$old_metrics"
+    echo "Drain grace expired with old backend active SSE=$old_sse WebSocket=$old_websocket" >&2
+  else
+    old_tcp_connections="$(count_tcp_connections "$active_name" "$active_container_port")" || old_tcp_connections=-1
+    echo "Drain grace expired with old backend established connections=$old_tcp_connections" >&2
+  fi
+  force_retire_container "$active_name" "old backend"
 fi
 
-if [ "${DRAIN_UNCONFIRMED:-0}" = 1 ]; then
-  PRESERVE_SWITCH_ON_FAILURE=1
-  fail "Traffic switched to $target_slot ($target_name), but old container $active_name is still draining"
-fi
-
-printf '%s\n' "$IMAGE_REF" > "$DEPLOY_DIR/.active-image"
 echo "Deployment complete: $IMAGE_REF"
 echo "Active slot: $target_slot ($target_name)"
