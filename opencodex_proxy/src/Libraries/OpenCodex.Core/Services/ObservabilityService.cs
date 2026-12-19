@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Errors;
 using OpenCodex.Core.Services.Proxy;
 using OpenCodex.CoreBase.Caching;

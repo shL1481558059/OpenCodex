@@ -98,6 +98,14 @@ fi
 
 echo "Using database type: $DB_TYPE"
 
+# docker-compose-pgsql.yml uses a named external network so blue/green projects can
+# share it. Preserve first-deploy behavior for this single-project updater.
+if [ "$DB_TYPE" = "postgres" ] || [ "$DB_TYPE" = "postgresql" ] || [ "$DB_TYPE" = "pgsql" ]; then
+  if ! docker network inspect "$NETWORK_NAME" >/dev/null 2>&1; then
+    docker network create "$NETWORK_NAME" >/dev/null
+  fi
+fi
+
 # 停止并移除旧容器
 for old_service in $OLD_SERVICE_NAMES; do
   if [ "$old_service" != "$SERVICE_NAME" ] && docker ps -a --format '{{.Names}}' | grep -Fxq "$old_service"; then

@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.CoreBase.Data;
 
 namespace OpenCodex.Data;

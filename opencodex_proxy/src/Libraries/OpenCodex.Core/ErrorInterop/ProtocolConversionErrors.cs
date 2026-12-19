@@ -1,7 +1,7 @@
 using OpenCodex.Core.Errors;
 using OpenCodex.ProtocolConversion.Errors;
 
-namespace OpenCodex.Core.ProtocolConversion;
+namespace OpenCodex.Core.ErrorInterop;
 
 internal static class ProtocolConversionErrors
 {
@@ -11,7 +11,7 @@ internal static class ProtocolConversionErrors
         {
             action();
         }
-        catch (OpenCodex.ProtocolConversion.Protocols.RequestBudgetExceededException exception)
+        catch (OpenCodex.ProtocolConversion.Errors.RequestBudgetExceededException exception)
         {
             throw new OpenCodex.Core.Errors.BadRequestException(exception.Message, exception.StatusCode);
         }
@@ -34,7 +34,7 @@ internal static class ProtocolConversionErrors
         {
             return action();
         }
-        catch (OpenCodex.ProtocolConversion.Protocols.RequestBudgetExceededException exception)
+        catch (OpenCodex.ProtocolConversion.Errors.RequestBudgetExceededException exception)
         {
             throw new OpenCodex.Core.Errors.BadRequestException(exception.Message, exception.StatusCode);
         }
@@ -67,7 +67,7 @@ internal static class ProtocolConversionErrors
                 }
                 item = enumerator.Current;
             }
-            catch (OpenCodex.ProtocolConversion.Protocols.RequestBudgetExceededException exception)
+            catch (OpenCodex.ProtocolConversion.Errors.RequestBudgetExceededException exception)
             {
                 throw new OpenCodex.Core.Errors.BadRequestException(exception.Message, exception.StatusCode);
             }

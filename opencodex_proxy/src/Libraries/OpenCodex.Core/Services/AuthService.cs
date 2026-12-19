@@ -1,4 +1,4 @@
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Security;
 using OpenCodex.Core.Services.Mapping;
 using System.Security.Claims;

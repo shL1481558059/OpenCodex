@@ -85,7 +85,7 @@ public sealed class RouteTests : IClassFixture<OpenCodexApiFactory>
         using (var context = OpenCodex.Data.OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
         {
             context.Database.Migrate();
-            context.ModelProviders.Add(new OpenCodex.Core.Domain.ModelProvider
+            context.ModelProviders.Add(new OpenCodex.Domain.ModelProvider
             {
                 Id = providerId,
                 Code = "manual-provider",
@@ -96,7 +96,7 @@ public sealed class RouteTests : IClassFixture<OpenCodexApiFactory>
                 CreatedAt = 1,
                 UpdatedAt = 1
             });
-            context.ModelInfos.Add(new OpenCodex.Core.Domain.ModelInfo
+            context.ModelInfos.Add(new OpenCodex.Domain.ModelInfo
             {
                 Id = modelId,
                 Scope = "global",
@@ -112,7 +112,7 @@ public sealed class RouteTests : IClassFixture<OpenCodexApiFactory>
                 CreatedAt = 1,
                 UpdatedAt = 1
             });
-            context.ModelPricingPlans.Add(new OpenCodex.Core.Domain.ModelPricingPlan
+            context.ModelPricingPlans.Add(new OpenCodex.Domain.ModelPricingPlan
             {
                 Id = planId,
                 ModelInfoId = modelId,
@@ -122,7 +122,7 @@ public sealed class RouteTests : IClassFixture<OpenCodexApiFactory>
                 CreatedAt = 1,
                 UpdatedAt = 1
             });
-            context.ModelPricingRules.Add(new OpenCodex.Core.Domain.ModelPricingRule
+            context.ModelPricingRules.Add(new OpenCodex.Domain.ModelPricingRule
             {
                 Id = Guid.NewGuid(),
                 PricingPlanId = planId,
@@ -1489,7 +1489,7 @@ public sealed class RouteTests : IClassFixture<OpenCodexApiFactory>
         var connectionString = configuration["OPENCODEX_DB_CONNECTION_STRING"] ?? throw new InvalidOperationException("Missing test DB connection string");
         using var context = OpenCodex.Data.OpenCodexDbContextFactory.Create("sqlite", connectionString);
         context.Database.Migrate();
-        context.Channels.Add(new OpenCodex.Core.Domain.Channel
+        context.Channels.Add(new OpenCodex.Domain.Channel
         {
             OwnerUserId = Guid.NewGuid(),
             Id = Guid.Parse(channelId),

@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using OpenCodex.Api.Tests.Infrastructure;
 using OpenCodex.Core;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Security;
 using OpenCodex.Core.Services;
 using OpenCodex.Core.Services.Proxy;

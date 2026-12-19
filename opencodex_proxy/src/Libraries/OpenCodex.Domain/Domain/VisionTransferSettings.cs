@@ -1,4 +1,4 @@
-namespace OpenCodex.Core.Domain;
+namespace OpenCodex.Domain;
 
 /// <summary>
 /// 表示某个 owner 的图片识别转移模型配置。一个 owner 最多一行,主路由必填,

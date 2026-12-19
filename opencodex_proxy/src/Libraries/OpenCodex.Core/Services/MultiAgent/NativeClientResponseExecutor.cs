@@ -136,7 +136,7 @@ public sealed class NativeClientResponseExecutor(NativeClientSessionStore store,
             if (type == "response.output_item.done" && !added.Contains(index))
                 throw new UpstreamException("The model stream completed an output item before adding it.");
             if(itemEvent || argumentEvent || buffering)
-                ProtocolConversion.ProtocolConversionErrors.Wrap(() => events.Add(buffering, value));
+                ErrorInterop.ProtocolConversionErrors.Wrap(() => events.Add(buffering, value));
             if(!buffering)await Send(value);
         }
 
@@ -201,7 +201,7 @@ public sealed class NativeClientResponseExecutor(NativeClientSessionStore store,
             if (validateDeclaredToolIdentity)
             {
                 RestoreDeclaredToolIdentitiesIfNeeded(result);
-                ProtocolConversion.ProtocolConversionErrors.Wrap(
+                ErrorInterop.ProtocolConversionErrors.Wrap(
                     () => ProtocolConverter.ValidateResponsesToolCalls(projection.Payload, result));
             }
             var items = JsonDictionaryValue.List(result, "output").OfType<D>().ToList();

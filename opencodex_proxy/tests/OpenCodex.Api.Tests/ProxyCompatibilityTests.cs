@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.ExternalIntegrations;
 using OpenCodex.ProtocolConversion;
 using OpenCodex.Core.Services.Proxy;

@@ -1,4 +1,4 @@
-namespace OpenCodex.Core.Domain;
+namespace OpenCodex.Domain;
 
 public static class PricingDefaults
 {

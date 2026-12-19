@@ -2,7 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OpenCodex.Api.Tests.Infrastructure;
 using OpenCodex.Core.Config;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.ProtocolConversion;
 using OpenCodex.Core.Services;
 using OpenCodex.Core.Services.Proxy;
@@ -179,7 +179,7 @@ public sealed class ProxyVisionRoutingTests
         using (var seed = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
         {
             seed.Database.Migrate();
-            seed.Users.Add(new OpenCodex.Core.Domain.User
+            seed.Users.Add(new OpenCodex.Domain.User
             {
                 Id = AdminUserId,
                 Username = "admin",
@@ -215,13 +215,13 @@ public sealed class ProxyVisionRoutingTests
             new TestCacheService());
         var routeService = new ProxyRouteService(
             new EfRepository<Channel>(context),
-            new EfRepository<OpenCodex.Core.Domain.User>(context),
+            new EfRepository<OpenCodex.Domain.User>(context),
             catalog,
             new TestCacheService(),
             new VisionTransferSettingsService(
                 workContext,
                 new EfRepository<VisionTransferSettings>(context),
-                new EfRepository<OpenCodex.Core.Domain.User>(context),
+                new EfRepository<OpenCodex.Domain.User>(context),
                 new EfRepository<Channel>(context),
                 catalog));
 
@@ -639,7 +639,7 @@ context.Channels.AddRange(channels);
             seedContext.Database.Migrate();
             if (!seedContext.Users.Any(u => u.Username == "admin"))
             {
-                seedContext.Users.Add(new OpenCodex.Core.Domain.User
+                seedContext.Users.Add(new OpenCodex.Domain.User
                 {
                     Id = AdminUserId,
                     Username = "admin",
@@ -666,15 +666,15 @@ context.Channels.AddRange(channels);
             workContext,
             new TestCacheService());
         return new ProxyRouteService(
-            new EfRepository<OpenCodex.Core.Domain.Channel>(routeContext),
-            new EfRepository<OpenCodex.Core.Domain.User>(routeContext),
+            new EfRepository<OpenCodex.Domain.Channel>(routeContext),
+            new EfRepository<OpenCodex.Domain.User>(routeContext),
             catalog,
             new TestCacheService(),
             new VisionTransferSettingsService(
                 workContext,
                 new EfRepository<VisionTransferSettings>(routeContext),
-                new EfRepository<OpenCodex.Core.Domain.User>(routeContext),
-                new EfRepository<OpenCodex.Core.Domain.Channel>(routeContext),
+                new EfRepository<OpenCodex.Domain.User>(routeContext),
+                new EfRepository<OpenCodex.Domain.Channel>(routeContext),
                 catalog));
     }
 

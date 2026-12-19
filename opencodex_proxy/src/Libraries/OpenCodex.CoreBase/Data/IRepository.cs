@@ -1,5 +1,5 @@
 using System.Linq.Expressions;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 
 namespace OpenCodex.CoreBase.Data;
 

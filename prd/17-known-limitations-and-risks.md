@@ -276,9 +276,9 @@
 - 首次部署目录不存在；
 - 无备份；
 - 无不可变镜像；
-- 无冒烟；
-- 无失败回滚；
-- 强制重建造成中断；
+- 本地/生产更新脚本没有 readiness 冒烟和失败自动回滚；
+- dev 的 GitHub 部署现已采用 blue/green 与 Nginx graceful reload，但没有数据库备份或迁移向后兼容性自动验证；
+- dev 优先按应用层 SSE/WebSocket 计数排空；旧镜像回退到 TCP ESTABLISHED 计数，无法区分普通 keep-alive；
 - `both` 可能混用不一致环境。
 
 ### 6.3 构建供应链
@@ -294,7 +294,7 @@
 
 ### 6.4 服务端镜像发布链和集成证据
 
-dev 链路已由 CI 接管：`deploy-dev.yml` 在 push `main` 时构建并推送不可变 `dev-<commit>` 镜像（GHCR），再由 `scripts/deploy-ocxp-dev.sh` 远端重建容器并轮询健康状态；生产/主环境仍由 `update_remote_image.sh`/`update_remote_image_dev.sh` 在操作者本地工作站执行 buildx、推送可变标签并立即远程部署，缺少统一产物哈希、来源证明和发布记录。
+dev 链路已由 CI 接管：`deploy-dev.yml` 在 push `main` 时构建并推送不可变 `dev-<commit>` 镜像（GHCR），并将 digest 固定传递给 `scripts/deploy-ocxp-dev.sh`；远端先启动非活动槽位，通过健康/HTTP smoke 后切换 Nginx，等待旧连接排空，必要时回滚。生产/主环境仍由 `update_remote_image.sh`/`update_remote_image_dev.sh` 在操作者本地工作站执行 buildx、推送可变标签并立即重建容器，缺少统一产物哈希、来源证明、readiness 门禁和自动回滚。
 
 与此同时，前端 `frontend/**` 变更已有 lint/typecheck/test/build/E2E 门禁；后端测试仅由 `deploy-dev.yml` 在 push `main` 时执行，普通 PR 没有后端门禁。未发现真实 PostgreSQL 迁移矩阵、真实 Redis/多实例共享状态、数据库备份恢复或迁移失败恢复测试；当前发布成功不能证明生产依赖和数据恢复路径可用。
 

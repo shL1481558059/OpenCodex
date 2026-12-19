@@ -160,7 +160,7 @@ public sealed partial class ProxyEndpointService
                     context.CancellationToken);
             }
 
-            var conversion = ProtocolConversion.ProtocolConversionErrors.Wrap(
+            var conversion = ErrorInterop.ProtocolConversionErrors.Wrap(
                 () => ProtocolConverter.ConvertOwnedRequestWithMetadata(
                 effectivePayload,
                 context.EntryProtocol,

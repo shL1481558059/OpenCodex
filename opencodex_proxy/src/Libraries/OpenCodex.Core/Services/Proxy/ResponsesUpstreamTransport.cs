@@ -108,7 +108,7 @@ public sealed class ResponsesUpstreamTransport : IDisposable
             }
 
             // A small delta must not bypass the budget of its restored context.
-            OpenCodex.Core.ProtocolConversion.ProtocolConversionErrors.Wrap(
+            OpenCodex.Core.ErrorInterop.ProtocolConversionErrors.Wrap(
                 () => ProtocolJsonWriter.ValidateRequest(planning.Logical, cancellationToken));
             var started = await TryStartAsync(
                 context,
@@ -244,7 +244,7 @@ public sealed class ResponsesUpstreamTransport : IDisposable
         CancellationToken cancellationToken)
     {
         // Exact response.create encoding is checked before even acquiring a socket.
-        OpenCodex.Core.ProtocolConversion.ProtocolConversionErrors.Wrap(
+        OpenCodex.Core.ErrorInterop.ProtocolConversionErrors.Wrap(
             () => ResponsesWebSocketLease.ValidateRequest(payload, cancellationToken));
         var fingerprint = ResponsesWebSocketLease.Fingerprint(context.Route.Channel);
         var key = string.Join(':',
@@ -586,7 +586,7 @@ public sealed class ResponsesUpstreamTransport : IDisposable
         IReadOnlyDictionary<string, object?> payload,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        OpenCodex.Core.ProtocolConversion.ProtocolConversionErrors.Wrap(
+        OpenCodex.Core.ErrorInterop.ProtocolConversionErrors.Wrap(
             () => ProtocolJsonWriter.ValidateRequest(payload, cancellationToken));
         await foreach (var line in http.StreamEventsAsync(
             context.Route.Channel,

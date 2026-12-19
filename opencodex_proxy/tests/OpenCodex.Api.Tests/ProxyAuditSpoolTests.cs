@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Services.Proxy;
 using OpenCodex.CoreBase.Domain.Proxy;
 using OpenCodex.Data;

@@ -244,7 +244,7 @@ public sealed partial class HttpUpstreamClient : IUpstreamClient, IUpstreamModel
     {
         // JsonStreamBodyContent uses default-encoder ProtocolJsonWriter.Write.
         // Validate before HTTP dispatch, not during a partially-sent request.
-        OpenCodex.Core.ProtocolConversion.ProtocolConversionErrors.Wrap(
+        OpenCodex.Core.ErrorInterop.ProtocolConversionErrors.Wrap(
             () => ProtocolJsonWriter.ValidateRequest(payload, cancellationToken));
     }
 

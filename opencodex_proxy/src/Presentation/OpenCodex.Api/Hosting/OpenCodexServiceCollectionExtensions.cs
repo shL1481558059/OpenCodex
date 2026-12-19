@@ -44,6 +44,7 @@ public static class OpenCodexServiceCollectionExtensions
         services.AddSingleton(Options.Create(sseWriter));
         services.AddSingleton(new SseFrameOptions());
         services.AddSingleton(new SseTransportOptions());
+        services.AddSingleton<DeploymentConnectionMetrics>();
         services.AddControllers();
         services.Configure<KestrelServerOptions>(options =>
         {

@@ -180,7 +180,7 @@ public sealed class ResponsesWebSocketClientService(
                 var status = exception switch
                 {
                     SnapshotPersistenceException => 507,
-                    OpenCodex.ProtocolConversion.Protocols.RequestBudgetExceededException => 413,
+                    OpenCodex.ProtocolConversion.Errors.RequestBudgetExceededException => 413,
                     OpenCodex.Core.Errors.ProxyException proxy => proxy.StatusCode,
                     _ => 502
                 };
@@ -188,7 +188,7 @@ public sealed class ResponsesWebSocketClientService(
                 {
                     SnapshotPersistenceException => "snapshot_write_failed",
                     OpenCodex.Core.Errors.StorageCapacityException storage => storage.ErrorCode,
-                    OpenCodex.ProtocolConversion.Protocols.RequestBudgetExceededException => "request_too_large",
+                    OpenCodex.ProtocolConversion.Errors.RequestBudgetExceededException => "request_too_large",
                     InvalidDataException => "output_event_limit",
                     OpenCodex.Core.Errors.ProxyException proxy when proxy.StatusCode == 413 => "request_too_large",
                     OpenCodex.Core.Errors.BadRequestException => "invalid_request",
@@ -197,7 +197,7 @@ public sealed class ResponsesWebSocketClientService(
                     _ => "server_error"
                 };
                 var message = exception is SnapshotPersistenceException
-                    or OpenCodex.Core.Errors.ProxyException or OpenCodex.ProtocolConversion.Protocols.RequestBudgetExceededException
+                    or OpenCodex.Core.Errors.ProxyException or OpenCodex.ProtocolConversion.Errors.RequestBudgetExceededException
                     ? exception.Message : "The upstream request failed.";
                 if (activeResponseId.Length > 0 && history.Knows(activeResponseId))
                 {
@@ -235,7 +235,7 @@ public sealed class ResponsesWebSocketClientService(
         async Task<Dictionary<string, object?>?> ReceiveAsync()
         {
             try { return await WebSocketRequestReader.ReadAsync(socket, maximumBytes, ct); }
-            catch (OpenCodex.ProtocolConversion.Protocols.RequestBudgetExceededException exception)
+            catch (OpenCodex.ProtocolConversion.Errors.RequestBudgetExceededException exception)
             {
                 await SendError("request_too_large", exception.Message, 413);
                 await socket.CloseOutputAsync(WebSocketCloseStatus.InvalidPayloadData, "Request too large", ct);

@@ -20,7 +20,7 @@ namespace OpenCodex.Data.Migrations.SqliteMigrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.8");
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.AccessApiKey", b =>
+            modelBuilder.Entity("OpenCodex.Domain.AccessApiKey", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -70,7 +70,7 @@ namespace OpenCodex.Data.Migrations.SqliteMigrations
                     b.ToTable("AccessApiKeys", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.Channel", b =>
+            modelBuilder.Entity("OpenCodex.Domain.Channel", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -144,7 +144,7 @@ namespace OpenCodex.Data.Migrations.SqliteMigrations
                     b.ToTable("Channels", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.ModelPricing", b =>
+            modelBuilder.Entity("OpenCodex.Domain.ModelPricing", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -202,7 +202,7 @@ namespace OpenCodex.Data.Migrations.SqliteMigrations
                     b.ToTable("ModelPricings", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.RequestLog", b =>
+            modelBuilder.Entity("OpenCodex.Domain.RequestLog", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -308,7 +308,7 @@ namespace OpenCodex.Data.Migrations.SqliteMigrations
                     b.ToTable("RequestLogs", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.RequestLogDetail", b =>
+            modelBuilder.Entity("OpenCodex.Domain.RequestLogDetail", b =>
                 {
                     b.Property<Guid>("RequestLogId")
                         .HasColumnType("TEXT");
@@ -345,7 +345,7 @@ namespace OpenCodex.Data.Migrations.SqliteMigrations
                     b.ToTable("RequestLogDetails", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.RequestLogStreamLine", b =>
+            modelBuilder.Entity("OpenCodex.Domain.RequestLogStreamLine", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -378,7 +378,7 @@ namespace OpenCodex.Data.Migrations.SqliteMigrations
                     b.ToTable("RequestLogStreamLines", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.TavilyKey", b =>
+            modelBuilder.Entity("OpenCodex.Domain.TavilyKey", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -417,7 +417,7 @@ namespace OpenCodex.Data.Migrations.SqliteMigrations
                     b.ToTable("TavilyKeys", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.User", b =>
+            modelBuilder.Entity("OpenCodex.Domain.User", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -452,7 +452,7 @@ namespace OpenCodex.Data.Migrations.SqliteMigrations
                     b.ToTable("Users", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.WebSearchSettings", b =>
+            modelBuilder.Entity("OpenCodex.Domain.WebSearchSettings", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()

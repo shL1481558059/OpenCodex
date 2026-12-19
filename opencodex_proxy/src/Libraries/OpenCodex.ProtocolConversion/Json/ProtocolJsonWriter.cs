@@ -2,7 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using OpenCodex.ProtocolConversion.Abstractions;
-using OpenCodex.ProtocolConversion.Protocols;
+using OpenCodex.ProtocolConversion.Errors;
 
 namespace OpenCodex.ProtocolConversion.Json;
 

@@ -1,5 +1,5 @@
 using OpenCodex.CoreBase.Domain.Proxy;
-using OpenCodex.ProtocolConversion.Protocols;
+using OpenCodex.ProtocolConversion.Errors;
 
 namespace OpenCodex.Core.Errors;
 

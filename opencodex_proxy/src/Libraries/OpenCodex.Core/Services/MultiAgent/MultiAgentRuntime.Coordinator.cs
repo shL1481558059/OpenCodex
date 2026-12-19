@@ -183,7 +183,7 @@ public sealed partial class MultiAgentRuntime
             if (!operation.Stop.IsCancellationRequested)
             {
                 if (_client is not null && Text(result, "status") == "completed")
-                    ProtocolConversion.ProtocolConversionErrors.Wrap(
+                    ErrorInterop.ProtocolConversionErrors.Wrap(
                         () => ProtocolConverter.ValidateResponsesToolCalls(operation.Request, result));
                 await ProcessTurn(current, result, operation.Round, ct);
             }

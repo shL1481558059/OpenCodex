@@ -214,7 +214,7 @@ public sealed partial class MultiAgentResponseService
                         if (received is null) return new EmptyResult();
                         item = received;
                     }
-                    catch (OpenCodex.ProtocolConversion.Protocols.RequestBudgetExceededException exception)
+                    catch (OpenCodex.ProtocolConversion.Errors.RequestBudgetExceededException exception)
                     {
                         await ErrorAndClose(exception.Message, 413, "request_too_large");
                         return new EmptyResult();

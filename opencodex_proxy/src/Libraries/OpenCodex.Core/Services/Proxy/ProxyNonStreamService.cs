@@ -105,7 +105,7 @@ public sealed class ProxyNonStreamService : IProxyNonStreamService
                 }
                 try
                 {
-                    responsePayload = ProtocolConversion.ProtocolConversionErrors.Wrap(
+                    responsePayload = ErrorInterop.ProtocolConversionErrors.Wrap(
                         () => ProtocolConverter.ConvertOwnedResponse(
                         upstreamResponse,
                         context.EntryProtocol,

@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.CoreBase.Abstractions;
 using OpenCodex.CoreBase.Data;
 using OpenCodex.CoreBase.Domain.WebSearch;

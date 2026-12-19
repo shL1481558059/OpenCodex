@@ -2,7 +2,7 @@ using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 
 namespace OpenCodex.CoreBase.Data;
 

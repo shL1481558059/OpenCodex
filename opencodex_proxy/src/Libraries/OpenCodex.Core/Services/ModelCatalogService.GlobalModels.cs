@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.CoreBase.Domain.Models;
 using OpenCodex.CoreBase.DTOs;
 using OpenCodex.CoreBase.DTOs.Models;

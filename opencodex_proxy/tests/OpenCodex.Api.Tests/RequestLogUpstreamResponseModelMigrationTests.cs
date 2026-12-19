@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Data;
 using Xunit;
 

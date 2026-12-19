@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 
 namespace OpenCodex.CoreBase.Domain.Models;
 

@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OpenCodex.Api.Tests.Infrastructure;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Services;
 using OpenCodex.Core.Services.Caching;
 using OpenCodex.Core.Services.Proxy;

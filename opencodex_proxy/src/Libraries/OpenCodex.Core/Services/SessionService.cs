@@ -1,5 +1,5 @@
 using OpenCodex.Core.Errors;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.CoreBase.Data;
 using OpenCodex.CoreBase.Domain;
 using OpenCodex.CoreBase.Services;

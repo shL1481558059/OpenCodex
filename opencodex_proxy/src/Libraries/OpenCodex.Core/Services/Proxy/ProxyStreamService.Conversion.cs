@@ -185,7 +185,7 @@ public sealed partial class ProxyStreamService
             {
                 yield break;
             }
-            var response = ProtocolConversion.ProtocolConversionErrors.Wrap(
+            var response = ErrorInterop.ProtocolConversionErrors.Wrap(
                 () => ProtocolConverter.ConvertOwnedResponse(
                 converted.UpstreamResponse, context.EntryProtocol, context.ChannelType,
                 context.Route.OriginalModel, textFormat, mappings));
@@ -296,7 +296,7 @@ public sealed partial class ProxyStreamService
     {
         await foreach (var frame in frames.WithCancellation(cancellationToken))
         {
-            ProtocolConversion.ProtocolConversionErrors.Wrap(() => capture.RecordReceivedFrame(frame));
+            ErrorInterop.ProtocolConversionErrors.Wrap(() => capture.RecordReceivedFrame(frame));
             yield return frame;
         }
     }
@@ -309,7 +309,7 @@ public sealed partial class ProxyStreamService
     {
         await foreach (var line in lines.WithCancellation(cancellationToken))
         {
-            ProtocolConversion.ProtocolConversionErrors.Wrap(() => capture.Accept(line, evidenceAlreadyRecorded: true));
+            ErrorInterop.ProtocolConversionErrors.Wrap(() => capture.Accept(line, evidenceAlreadyRecorded: true));
             if (line.Event is { } decoded) yield return decoded;
         }
 
@@ -353,7 +353,7 @@ public sealed partial class ProxyStreamService
                 lines, model, converted, null, false, cancellationToken),
             _ => throw new BadRequestException($"streaming conversion not implemented for {context.EntryProtocol} to {context.ChannelType}")
         };
-        return ProtocolConversion.ProtocolConversionErrors.WrapStream(frames, cancellationToken);
+        return ErrorInterop.ProtocolConversionErrors.WrapStream(frames, cancellationToken);
     }
 
     private sealed class ConvertedProxyStreamState

@@ -80,7 +80,7 @@ public sealed class ProxyOcrService : IProxyOcrService
                 upstreamRequest = engine == ProxyOcrEngines.Vision
                     && !string.IsNullOrWhiteSpace(channelType)
                     && !string.IsNullOrWhiteSpace(upstreamModel)
-                    ? ProtocolConversion.ProtocolConversionErrors.Wrap(
+                    ? ErrorInterop.ProtocolConversionErrors.Wrap(
                         () => ProtocolConverter.ConvertRequest(
                         requestPayload,
                         ProtocolConverter.Responses,
@@ -106,7 +106,7 @@ public sealed class ProxyOcrService : IProxyOcrService
                 channelId = ChannelId(context.VisionRoute.Channel);
                 channelType = ChannelType(context.VisionRoute.Channel);
                 requestPayload = CreateOcrRequestPayload(context.Image, requestModel);
-                upstreamRequest = ProtocolConversion.ProtocolConversionErrors.Wrap(
+                upstreamRequest = ErrorInterop.ProtocolConversionErrors.Wrap(
                     () => ProtocolConverter.ConvertRequest(
                     requestPayload,
                     ProtocolConverter.Responses,
@@ -235,7 +235,7 @@ public sealed class ProxyOcrService : IProxyOcrService
                 upstreamRequest,
                 context.DefaultTimeout,
                 context.CancellationToken);
-            var responsesPayload = ProtocolConversion.ProtocolConversionErrors.Wrap(
+            var responsesPayload = ErrorInterop.ProtocolConversionErrors.Wrap(
                 () => ProtocolConverter.ConvertResponse(
                 upstreamResponse,
                 ProtocolConverter.Responses,

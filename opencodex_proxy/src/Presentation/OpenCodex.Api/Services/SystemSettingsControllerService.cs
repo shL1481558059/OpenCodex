@@ -1,6 +1,6 @@
 using OpenCodex.Api.Configuration;
 using System.Globalization;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.CoreBase.DTOs.SystemSettings;
 using OpenCodex.CoreBase.Results;
 using OpenCodex.CoreBase.Services;

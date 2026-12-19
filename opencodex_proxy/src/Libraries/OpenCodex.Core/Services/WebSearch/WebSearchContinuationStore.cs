@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Errors;
 using OpenCodex.CoreBase.Data;
 using OpenCodex.CoreBase.Domain.WebSearch;

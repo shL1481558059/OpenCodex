@@ -1,6 +1,6 @@
 using OpenCodex.ProtocolConversion.Abstractions;
 
-namespace OpenCodex.ProtocolConversion.Protocols;
+namespace OpenCodex.ProtocolConversion.Errors;
 
 /// <summary>A complete logical or encoded request exceeds the root request budget.</summary>
 public sealed class RequestBudgetExceededException : Exception, IProtocolConversionException

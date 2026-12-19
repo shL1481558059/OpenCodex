@@ -1,7 +1,7 @@
 using OpenCodex.ProtocolConversion;
 using OpenCodex.ProtocolConversion.Streaming;
 using OpenCodex.ProtocolConversion.Json;
-using OpenCodex.ProtocolConversion.Protocols;
+using ProtocolRequestBudgetExceededException = OpenCodex.ProtocolConversion.Errors.RequestBudgetExceededException;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -290,7 +290,7 @@ public sealed class ResponsesWebSocketLease : IAsyncDisposable
         {
             // The WS writer only uses InvalidDataException for its byte budget.
             // Preserve that guard if a mutable payload changes after preflight.
-            throw new RequestBudgetExceededException(_maxRequestBodyBytes, innerException: exception);
+            throw new ProtocolRequestBudgetExceededException(_maxRequestBodyBytes, innerException: exception);
         }
     }
 

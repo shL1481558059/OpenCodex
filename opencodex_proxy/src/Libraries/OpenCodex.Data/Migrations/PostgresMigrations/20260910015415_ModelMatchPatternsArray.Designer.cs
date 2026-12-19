@@ -25,7 +25,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.AccessApiKey", b =>
+            modelBuilder.Entity("OpenCodex.Domain.AccessApiKey", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -75,7 +75,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("AccessApiKeys", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.Channel", b =>
+            modelBuilder.Entity("OpenCodex.Domain.Channel", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -156,7 +156,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("Channels", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.ChannelModelInfo", b =>
+            modelBuilder.Entity("OpenCodex.Domain.ChannelModelInfo", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -233,7 +233,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("ChannelModelInfos", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.ChannelModelMapping", b =>
+            modelBuilder.Entity("OpenCodex.Domain.ChannelModelMapping", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -273,7 +273,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("ChannelModelMappings", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.LogContentBlock", b =>
+            modelBuilder.Entity("OpenCodex.Domain.LogContentBlock", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -308,7 +308,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("LogContentBlocks", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.LogContentManifest", b =>
+            modelBuilder.Entity("OpenCodex.Domain.LogContentManifest", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -336,7 +336,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("LogContentManifests", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.LogContentManifestChunk", b =>
+            modelBuilder.Entity("OpenCodex.Domain.LogContentManifestChunk", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -364,7 +364,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("LogContentManifestChunks", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.ModelInfo", b =>
+            modelBuilder.Entity("OpenCodex.Domain.ModelInfo", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -444,7 +444,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("ModelInfos", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.ModelPricingPlan", b =>
+            modelBuilder.Entity("OpenCodex.Domain.ModelPricingPlan", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -497,7 +497,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("ModelPricingPlans", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.ModelPricingRule", b =>
+            modelBuilder.Entity("OpenCodex.Domain.ModelPricingRule", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -547,7 +547,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("ModelPricingRules", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.ModelProvider", b =>
+            modelBuilder.Entity("OpenCodex.Domain.ModelProvider", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -589,7 +589,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("ModelProviders", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.ProxySetting", b =>
+            modelBuilder.Entity("OpenCodex.Domain.ProxySetting", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -617,7 +617,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("ProxySettings", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.RequestLog", b =>
+            modelBuilder.Entity("OpenCodex.Domain.RequestLog", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -766,7 +766,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("RequestLogs", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.RequestLogContentRef", b =>
+            modelBuilder.Entity("OpenCodex.Domain.RequestLogContentRef", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -791,7 +791,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("RequestLogContentRefs", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.TavilyKey", b =>
+            modelBuilder.Entity("OpenCodex.Domain.TavilyKey", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -830,7 +830,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("TavilyKeys", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.User", b =>
+            modelBuilder.Entity("OpenCodex.Domain.User", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -865,7 +865,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("Users", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.VisionTransferSettings", b =>
+            modelBuilder.Entity("OpenCodex.Domain.VisionTransferSettings", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -901,7 +901,7 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("VisionTransferSettings", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.WebSearchSettings", b =>
+            modelBuilder.Entity("OpenCodex.Domain.WebSearchSettings", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -925,30 +925,30 @@ namespace OpenCodex.Data.Migrations.PostgresMigrations
                     b.ToTable("WebSearchSettings", (string)null);
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.LogContentManifestChunk", b =>
+            modelBuilder.Entity("OpenCodex.Domain.LogContentManifestChunk", b =>
                 {
-                    b.HasOne("OpenCodex.Core.Domain.LogContentBlock", null)
+                    b.HasOne("OpenCodex.Domain.LogContentBlock", null)
                         .WithMany()
                         .HasForeignKey("BlockId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("OpenCodex.Core.Domain.LogContentManifest", null)
+                    b.HasOne("OpenCodex.Domain.LogContentManifest", null)
                         .WithMany()
                         .HasForeignKey("ManifestId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("OpenCodex.Core.Domain.RequestLogContentRef", b =>
+            modelBuilder.Entity("OpenCodex.Domain.RequestLogContentRef", b =>
                 {
-                    b.HasOne("OpenCodex.Core.Domain.LogContentManifest", null)
+                    b.HasOne("OpenCodex.Domain.LogContentManifest", null)
                         .WithMany()
                         .HasForeignKey("ManifestId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("OpenCodex.Core.Domain.RequestLog", null)
+                    b.HasOne("OpenCodex.Domain.RequestLog", null)
                         .WithMany()
                         .HasForeignKey("RequestLogId")
                         .OnDelete(DeleteBehavior.Cascade)

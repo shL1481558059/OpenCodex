@@ -102,7 +102,10 @@ public sealed class MultiAgentModelStreamWriter(
             // Do not replace payload.response: the owner independently preflights the actual
             // terminal wrapper with its wire encoder, then commits history before sending.
             ValidateCaptureBytes(ProtocolJsonWriter.Count(candidate, audit: true, ct));
-            ValidateStructure(candidate, ct);
+            // Usage attribution can contain thousands of accounting entries. It remains in
+            // Result and within the whole-response byte budget, but does not consume the
+            // model-output field budget. Collection item limits still traverse the usage tree.
+            ValidateStructure(candidate, ct, excludeUsageFields: true);
             Result = candidate;
             // Register ownership before the callback can await, re-enter or throw.
             // The first terminal Result remains authoritative after a send failure too.
@@ -135,10 +138,10 @@ public sealed class MultiAgentModelStreamWriter(
         _itemFields = candidateFields;
     }
 
-    private long ValidateStructure(object? value, CancellationToken ct)
+    private long ValidateStructure(object? value, CancellationToken ct, bool excludeUsageFields = false)
     {
         long fields = 0;
-        Visit(value);
+        Visit(value, countFields: true, isRoot: true);
         return fields;
 
         void AddFields(long count)
@@ -147,25 +150,28 @@ public sealed class MultiAgentModelStreamWriter(
             ValidateFieldCount(fields);
         }
 
-        void Visit(object? node)
+        void Visit(object? node, bool countFields, bool isRoot = false)
         {
             ct.ThrowIfCancellationRequested();
             switch (node)
             {
                 case IReadOnlyDictionary<string, object?> map:
-                    AddFields(map.Count);
-                    foreach (var child in map.Values) Visit(child);
+                    var hasUsage = isRoot && excludeUsageFields && map.ContainsKey("usage");
+                    if (countFields) AddFields(map.Count - (hasUsage ? 1 : 0));
+                    // Keep checking collection sizes below usage, but do not count its fields.
+                    foreach (var (key, child) in map)
+                        Visit(child, countFields && !(isRoot && excludeUsageFields && key == "usage"));
                     break;
                 case IEnumerable<object?> items:
                     long collectionItems = 0;
                     foreach (var child in items)
                     {
                         ValidateCollectionItems(++collectionItems);
-                        Visit(child);
+                        Visit(child, countFields);
                     }
                     break;
                 case JsonElement element:
-                    VisitJson(element);
+                    VisitJson(element, countFields);
                     break;
                 case null or string or bool or byte or sbyte or short or ushort or int or uint
                     or long or ulong or float or double or decimal:
@@ -173,26 +179,26 @@ public sealed class MultiAgentModelStreamWriter(
                 default:
                     // Typed extension dictionaries/arrays/DTOs must obey the same JSON
                     // structure limits, not disappear from the weakly typed graph count.
-                    VisitJson(JsonSerializer.SerializeToElement(node));
+                    VisitJson(JsonSerializer.SerializeToElement(node), countFields);
                     break;
             }
         }
 
-        void VisitJson(JsonElement element)
+        void VisitJson(JsonElement element, bool countFields)
         {
             ct.ThrowIfCancellationRequested();
             if (element.ValueKind == JsonValueKind.Object)
             {
                 foreach (var property in element.EnumerateObject())
                 {
-                    AddFields(1);
-                    VisitJson(property.Value);
+                    if (countFields) AddFields(1);
+                    VisitJson(property.Value, countFields);
                 }
             }
             else if (element.ValueKind == JsonValueKind.Array)
             {
                 ValidateCollectionItems(element.GetArrayLength());
-                foreach (var child in element.EnumerateArray()) VisitJson(child);
+                foreach (var child in element.EnumerateArray()) VisitJson(child, countFields);
             }
         }
     }

@@ -178,7 +178,7 @@ public sealed class ClientConnectionCache(SnapshotStore store) : IDisposable
             full.Remove("generate");
             full.Remove("stream_id");
             if (generate) full["stream"] = true;
-            OpenCodex.Core.ProtocolConversion.ProtocolConversionErrors.Wrap(
+            OpenCodex.Core.ErrorInterop.ProtocolConversionErrors.Wrap(
                 () => ProtocolJsonWriter.ValidateRequest(full, cancellationToken));
 
             var metadata = new D(full, StringComparer.Ordinal);

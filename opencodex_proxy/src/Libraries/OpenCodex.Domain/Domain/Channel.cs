@@ -1,4 +1,4 @@
-namespace OpenCodex.Core.Domain;
+namespace OpenCodex.Domain;
 
 public sealed class Channel : BaseEntity<Guid>
 {

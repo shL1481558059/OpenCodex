@@ -183,7 +183,7 @@
 
 1. `docker buildx build --platform linux/amd64 -t "$IMAGE_NAME" --push .`（`IMAGE_NAME` 默认 `shl148155/opencodexp:ocxp`）；
 2. 选择 `docker-compose-sqlite.yml` 或 `docker-compose-pgsql.yml`，SCP 为远端 `docker-compose.yml`；
-3. 远程脚本检查远端 `.env` 是否存在，`mkdir -p logs`，并删除 `OLD_SERVICE_NAMES` 中的历史容器；
+3. 远程脚本检查远端 `.env` 是否存在，`mkdir -p logs`，确保外部 Docker network 存在，并删除 `OLD_SERVICE_NAMES` 中的历史容器；
 4. `docker compose up -d --no-build --force-recreate --remove-orphans`；
 5. 打印日志轮转 `docker inspect` 结果与容器状态。
 
@@ -205,17 +205,19 @@
 `deploy-dev.yml` 在 `push` 到 `main` 或手动触发时自动部署 dev 环境：
 
 1. validate：`npm --prefix frontend ci` + `npm --prefix frontend run build` + `dotnet test opencodex_proxy/OpenCodex.sln --configuration Release`；
-2. build：`docker/build-push-action` 构建 `linux/amd64` 镜像并推送 `ghcr.io/<owner>/<repo>:dev-<commit>`，写入 `org.opencontainers.image.revision` 标签；
-3. deploy：SSH 先 `mkdir -p` 部署目录，上传 `docker-compose-pgsql.yml` 与 `scripts/deploy-ocxp-dev.sh`；
-4. `deploy-ocxp-dev.sh` 校验依赖容器运行、`docker pull` 固定 tag、把上一镜像写入 `.previous-image`、`docker compose up -d --no-build --no-deps --force-recreate`、轮询容器健康状态（默认 180 秒超时、5 秒间隔），失败时输出最近日志。
+2. build：`docker/build-push-action` 构建 `linux/amd64` 镜像，推送 `ghcr.io/<owner>/<repo>:dev-<commit>`，并将构建 digest 传给部署作业；
+3. deploy：保留 `ocxp-dev` 人工审批，SSH 上传 Compose、部署脚本和 `.env.example`；
+4. `deploy-ocxp-dev.sh` 根据 Nginx upstream 与 `.active-slot` 识别活动槽位，在另一个槽位启动固定 digest 镜像，完成容器健康检查及配置的 HTTP 冒烟后，原子替换 Nginx 配置、执行 `nginx -t` 和 graceful reload；
+5. 切流后观察新实例健康状态，优先通过 `/ops/connection-metrics` 检查旧容器的 SSE/WebSocket 活跃数；旧镜像没有指标端点时回退到 TCP ESTABLISHED 连接计数。至少等待配置的最短排空时间，并要求连续两次计数为零才停止旧实例；TCP 回退包含普通 keep-alive，因此可能保守地延长排空；超时则保留旧容器并将部署标记为未完成；
+6. 切流后公开健康检查失败或新实例变为 unhealthy 时尝试恢复之前的 Nginx upstream 和活动槽位。候选失败、切流失败时保留旧实例。
 
-CI dev 链路已具备镜像不可变 tag、部署变量校验与健康门禁；仍没有部署前数据库备份、业务 API 冒烟和自动回滚。
+蓝绿实例共享 PostgreSQL、Redis 和 Data Protection key ring（兼容 `logs/keys` 与仓库默认的 `logs/opencodex.keys`）；实例日志与审计 spool 按槽位隔离。此链路不再强制重建唯一应用容器，但目前仍没有数据库备份，也没有自动验证数据库迁移的向后兼容性；业务级 smoke path 和公开健康 URL 可选配置。
 
 `REQ-REL-005`（MUST）：远程发布脚本必须在切换流量前完成目录准备、配置校验、备份、镜像固定、迁移验证和健康冒烟；任何一步失败应停止并保留旧实例。
 
 ## 8. 流量切换
 
-仓库内不存在 `switch_backend.sh`，Nginx 上游在“生产/开发/轮询”之间的切换由仓库外的部署环境完成；若采用该切换方式，产品化规则为：
+仓库内不存在通用的 `switch_backend.sh`；dev 部署脚本只切换 `ocxp_backend` 对应的 blue/green 端口。Nginx 上游在生产/开发/轮询环境之间的通用切换仍由仓库外的部署环境完成；若采用该切换方式，产品化规则为：
 
 - 切换前两个后端必须通过相同版本和业务冒烟；
 - `both` 只允许在共享数据库、Redis 和关键配置时使用；
@@ -285,7 +287,7 @@ CI dev 链路已具备镜像不可变 tag、部署变量校验与健康门禁；
 
 当前有两个工作流：
 
-- `deploy-dev.yml`：`push` 到 `main` 或手动触发；validate 执行前端 `ci`+`build` 与 `dotnet test opencodex_proxy/OpenCodex.sln --configuration Release`，build 产出并推送 GHCR 镜像（`linux/amd64`，tag `dev-<commit>`，带 `org.opencontainers.image.source`/`revision` 标签），deploy 上传 Compose 与 `scripts/deploy-ocxp-dev.sh` 并在远端重建容器、轮询容器健康状态；
+- `deploy-dev.yml`：`push` 到 `main` 或手动触发；validate 执行前端 `ci`+`build` 与 `dotnet test opencodex_proxy/OpenCodex.sln --configuration Release`，build 产出并推送 GHCR 镜像（`linux/amd64`，tag `dev-<commit>`，同时将 digest 交给 deploy），deploy 通过人工审批后上传 Compose 与 `scripts/deploy-ocxp-dev.sh`，采用 blue/green 启动候选、健康/HTTP 冒烟、Nginx graceful reload、旧实例连接排空与失败回滚；
 - `desktop-release.yml`：手动触发或 `v*` tag；validate 执行根目录 `npm ci`、前端 `ci` 与后端测试，build 矩阵产出 macOS DMG、Windows NSIS、Linux DEB 并创建草稿 Release；tag 构建会把 `tauri.conf.json` 版本同步为 tag 去掉 `v` 后的值。
 
 正式门禁应至少包括：
@@ -313,8 +315,8 @@ CI dev 链路已具备镜像不可变 tag、部署变量校验与健康门禁；
 - 保留上一 Compose 和配置快照；
 - 新版本 readiness 或冒烟失败时恢复旧实例；
 - 避免清理仍需回滚的旧镜像；
-- 当前 `deploy-ocxp-dev.sh` 会把上一镜像写入 `.previous-image`，但没有自动回滚，回滚仍需人工执行；
-- SSE 连接按已定义策略排空或中断。
+- `deploy-ocxp-dev.sh` 会保留 `.previous-image`，切流验证失败时自动恢复旧 upstream；排空未确认时保留旧容器并让 workflow 失败；
+- 新版本应用指标区分 SSE 和 WebSocket；旧镜像的 TCP 回退无法区分流类型，只能保守等待所有连接归零；超时策略不能证明所有客户端请求已经完成。
 
 ### 12.2 数据回滚
 

@@ -331,7 +331,7 @@ public sealed partial class ProxyStreamService : IProxyStreamService
     private static StreamResponseCaptureResult CompleteCapture(
         StreamResponseCapture capture,
         StreamCaptureTermination termination) =>
-        ProtocolConversion.ProtocolConversionErrors.Wrap(() => capture.Complete(termination));
+        ErrorInterop.ProtocolConversionErrors.Wrap(() => capture.Complete(termination));
 
     private static bool HasStreamFailure(Dictionary<string, object?>? response)
     {
@@ -404,7 +404,7 @@ public sealed partial class ProxyStreamService : IProxyStreamService
         {
             if (capture is not null)
             {
-                ProtocolConversion.ProtocolConversionErrors.Wrap(() => capture.Accept(frame));
+                ErrorInterop.ProtocolConversionErrors.Wrap(() => capture.Accept(frame));
             }
             log.Observe(frame);
             sawCompleted |= frame.IsResponseCompleted && frame.BoundaryComplete;
@@ -426,7 +426,7 @@ public sealed partial class ProxyStreamService : IProxyStreamService
     {
         await foreach (var line in lines.WithCancellation(cancellationToken))
         {
-            ProtocolConversion.ProtocolConversionErrors.Wrap(() => capture.Accept(line));
+            ErrorInterop.ProtocolConversionErrors.Wrap(() => capture.Accept(line));
             yield return line;
             if (capture.IsComplete)
             {

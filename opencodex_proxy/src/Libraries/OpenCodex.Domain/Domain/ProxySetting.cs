@@ -1,4 +1,4 @@
-namespace OpenCodex.Core.Domain;
+namespace OpenCodex.Domain;
 
 /// <summary>
 /// 代理功能开关的 key/value 存储项。后续扩展开关时只新增 key 常量,

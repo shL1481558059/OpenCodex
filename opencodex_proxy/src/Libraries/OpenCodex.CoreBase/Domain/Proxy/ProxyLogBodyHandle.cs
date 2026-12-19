@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 
 namespace OpenCodex.CoreBase.Domain.Proxy;
 

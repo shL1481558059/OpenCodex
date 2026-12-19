@@ -161,11 +161,11 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
             var converted = new ConvertedStreamResult();
             IAsyncEnumerable<string> observableLines = channelType switch
             {
-                ProtocolConverter.Chat => ProtocolConversion.ProtocolConversionErrors.WrapStream(
+                ProtocolConverter.Chat => ErrorInterop.ProtocolConversionErrors.WrapStream(
                     SseStreamConverter.ChatToResponsesEvents(
                         observedUpstreamLines, originalModel, converted, cancellationToken),
                     cancellationToken),
-                ProtocolConverter.Messages => ProtocolConversion.ProtocolConversionErrors.WrapStream(
+                ProtocolConverter.Messages => ErrorInterop.ProtocolConversionErrors.WrapStream(
                     SseStreamConverter.MessagesToResponsesEvents(
                         observedUpstreamLines, originalModel, converted, cancellationToken),
                     cancellationToken),
@@ -328,7 +328,7 @@ public sealed partial class ChannelDiagnosticsService : IChannelDiagnosticsServi
         channel = route.Channel;
 
         var channelCompat = JsonDictionaryValue.Object(channel, "compat", CloneObject);
-        var upstreamRequest = ProtocolConversion.ProtocolConversionErrors.Wrap(
+        var upstreamRequest = ErrorInterop.ProtocolConversionErrors.Wrap(
             () => ProtocolConverter.ConvertRequest(
             payload,
             channelType,

@@ -1,4 +1,4 @@
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 
 namespace OpenCodex.CoreBase.Data;
 

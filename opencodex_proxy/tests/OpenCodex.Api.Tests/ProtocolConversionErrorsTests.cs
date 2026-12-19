@@ -1,4 +1,4 @@
-using OpenCodex.Core.ProtocolConversion;
+using OpenCodex.Core.ErrorInterop;
 using Xunit;
 
 namespace OpenCodex.Api.Tests;

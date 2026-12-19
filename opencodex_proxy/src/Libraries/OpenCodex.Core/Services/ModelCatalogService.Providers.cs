@@ -1,4 +1,4 @@
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.CoreBase.DTOs.Models;
 using OpenCodex.CoreBase.Results;
 

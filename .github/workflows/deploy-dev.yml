@@ -55,6 +55,7 @@ jobs:
     outputs:
       image: ${{ steps.meta.outputs.image }}
       tag: ${{ steps.meta.outputs.tag }}
+      digest: ${{ steps.build.outputs.digest }}
 
     steps:
       - name: Checkout repository
@@ -93,6 +94,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -112,6 +114,7 @@ jobs:
     name: Deploy to dev
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: read
@@ -121,6 +124,7 @@ jobs:
     env:
       IMAGE_NAME: ${{ needs.build.outputs.image }}
       IMAGE_TAG: ${{ needs.build.outputs.tag }}
+      IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
       REGISTRY_HOST: ghcr.io
       REMOTE_HOST: ${{ vars.REMOTE_HOST }}
       REMOTE_USER: ${{ vars.REMOTE_USER }}
@@ -133,6 +137,23 @@ jobs:
       NETWORK_NAME: ${{ vars.NETWORK_NAME }}
       DOCKER_LOG_MAX_SIZE: ${{ vars.DOCKER_LOG_MAX_SIZE }}
       DOCKER_LOG_MAX_FILE: ${{ vars.DOCKER_LOG_MAX_FILE }}
+      # Blue/green deployment controls. Empty variables fall back to the deploy
+      # script's defaults for the ocxp-dev environment.
+      SLOT_BLUE_NAME: ${{ vars.SLOT_BLUE_NAME }}
+      SLOT_GREEN_NAME: ${{ vars.SLOT_GREEN_NAME }}
+      SLOT_BLUE_PORT_MAPPING: ${{ vars.SLOT_BLUE_PORT_MAPPING }}
+      SLOT_GREEN_PORT_MAPPING: ${{ vars.SLOT_GREEN_PORT_MAPPING }}
+      NGINX_SITE_CONFIG: ${{ vars.NGINX_SITE_CONFIG }}
+      NGINX_UPSTREAM_FILE: ${{ vars.NGINX_UPSTREAM_FILE }}
+      HEALTH_TIMEOUT_SECONDS: ${{ vars.HEALTH_TIMEOUT_SECONDS }}
+      HEALTH_POLL_INTERVAL_SECONDS: ${{ vars.HEALTH_POLL_INTERVAL_SECONDS }}
+      DRAIN_TIMEOUT_SECONDS: ${{ vars.DRAIN_TIMEOUT_SECONDS }}
+      OBSERVE_TIMEOUT_SECONDS: ${{ vars.OBSERVE_TIMEOUT_SECONDS }}
+      STOP_GRACE_SECONDS: ${{ vars.STOP_GRACE_SECONDS }}
+      SMOKE_TEST_PATH: ${{ vars.SMOKE_TEST_PATH }}
+      PUBLIC_HEALTH_URL: ${{ vars.PUBLIC_HEALTH_URL }}
+      PUBLIC_HEALTH_TIMEOUT_SECONDS: ${{ vars.PUBLIC_HEALTH_TIMEOUT_SECONDS }}
+      MIN_DRAIN_SECONDS: ${{ vars.MIN_DRAIN_SECONDS }}
 
     steps:
       - name: Checkout repository
@@ -194,6 +215,7 @@ jobs:
           for name in \
             IMAGE_NAME \
             IMAGE_TAG \
+            IMAGE_DIGEST \
             REGISTRY_HOST \
             REMOTE_HOST \
             REMOTE_USER \
@@ -239,6 +261,163 @@ jobs:
               exit 1
               ;;
           esac
+
+          case "$IMAGE_DIGEST" in
+            sha256:*)
+              case "${IMAGE_DIGEST#sha256:}" in
+                "" | *[!0-9a-f]*)
+                  echo "::error::IMAGE_DIGEST must be a sha256 digest"
+                  exit 1
+                  ;;
+              esac
+              # The action emits exactly 64 lowercase hex characters after sha256:.
+              digest_hex="${IMAGE_DIGEST#sha256:}"
+              if [ "${#digest_hex}" -ne 64 ]; then
+                echo "::error::IMAGE_DIGEST must contain a 64-character hex digest"
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::IMAGE_DIGEST must start with sha256:"
+              exit 1
+              ;;
+          esac
+
+          validate_optional_number() {
+            local name="$1"
+            local value="${!name:-}"
+            if [ -n "$value" ]; then
+              case "$value" in
+                [1-9][0-9]*) ;;
+                *)
+                  echo "::error::$name must be a positive whole number when configured"
+                  exit 1
+                  ;;
+              esac
+            fi
+          }
+
+          validate_optional_name() {
+            local name="$1"
+            local value="${!name:-}"
+            if [ -n "$value" ]; then
+              case "$value" in
+                [A-Za-z0-9]*)
+                  case "$value" in
+                    *[!A-Za-z0-9_.-]*)
+                      echo "::error::$name contains invalid characters"
+                      exit 1
+                      ;;
+                  esac
+                  ;;
+                *)
+                  echo "::error::$name is invalid"
+                  exit 1
+                  ;;
+              esac
+            fi
+          }
+
+          validate_optional_port_mapping() {
+            local name="$1"
+            local value="${!name:-}"
+            if [ -n "$value" ]; then
+              case "$value" in
+                *[!0-9.:]*)
+                  echo "::error::$name contains invalid characters"
+                  exit 1
+                  ;;
+              esac
+            fi
+          }
+
+          validate_optional_absolute_path() {
+            local name="$1"
+            local value="${!name:-}"
+            if [ -n "$value" ]; then
+              case "$value" in
+                /*) ;;
+                *)
+                  echo "::error::$name must be an absolute path when configured"
+                  exit 1
+                  ;;
+              esac
+              case "$value" in
+                *[!A-Za-z0-9_./-]*)
+                  echo "::error::$name contains invalid characters"
+                  exit 1
+                  ;;
+              esac
+            fi
+          }
+
+          validate_optional_http_path() {
+            local name="$1"
+            local value="${!name:-}"
+            if [ -n "$value" ]; then
+              local path_pattern='^/[A-Za-z0-9_./?=%:@+-]+$'
+              if [[ ! "$value" =~ $path_pattern ]] || [[ "$value" == *[[:space:]]* ]]; then
+                echo "::error::$name must be an absolute HTTP path without whitespace"
+                exit 1
+              fi
+            fi
+          }
+
+          validate_optional_url() {
+            local name="$1"
+            local value="${!name:-}"
+            if [ -n "$value" ]; then
+              case "$value" in
+                http://*|https://*) ;;
+                *)
+                  echo "::error::$name must use http:// or https://"
+                  exit 1
+                  ;;
+              esac
+              if [[ "$value" == *[[:space:]]* ]]; then
+                echo "::error::$name must not contain whitespace"
+                exit 1
+              fi
+            fi
+          }
+
+          for name in \
+            HEALTH_TIMEOUT_SECONDS \
+            HEALTH_POLL_INTERVAL_SECONDS \
+            DRAIN_TIMEOUT_SECONDS \
+            OBSERVE_TIMEOUT_SECONDS \
+            STOP_GRACE_SECONDS \
+            PUBLIC_HEALTH_TIMEOUT_SECONDS; do
+            validate_optional_number "$name"
+          done
+
+          value="${MIN_DRAIN_SECONDS:-}"
+          if [ -n "$value" ]; then
+            case "$value" in
+              *[!0-9]*)
+                echo "::error::MIN_DRAIN_SECONDS must be numeric when configured"
+                exit 1
+                ;;
+            esac
+          fi
+
+          for name in SLOT_BLUE_NAME SLOT_GREEN_NAME; do
+            validate_optional_name "$name"
+          done
+
+          for name in SLOT_BLUE_PORT_MAPPING SLOT_GREEN_PORT_MAPPING; do
+            validate_optional_port_mapping "$name"
+          done
+
+          for name in NGINX_SITE_CONFIG NGINX_UPSTREAM_FILE; do
+            validate_optional_absolute_path "$name"
+          done
+
+          for name in SMOKE_TEST_PATH; do
+            validate_optional_http_path "$name"
+          done
+
+          validate_optional_url PUBLIC_HEALTH_URL
 
           validate_name SERVICE_NAME
           validate_name POSTGRES_CONTAINER_NAME
@@ -312,6 +491,8 @@ jobs:
 
           remote_command="IMAGE_NAME=$(printf '%q' "$IMAGE_NAME")"
           remote_command+=" IMAGE_TAG=$(printf '%q' "$IMAGE_TAG")"
+          remote_command+=" IMAGE_DIGEST=$(printf '%q' "$IMAGE_DIGEST")"
+          remote_command+=" IMAGE_REF=$(printf '%q' "$IMAGE_NAME@$IMAGE_DIGEST")"
           remote_command+=" REGISTRY_HOST=$(printf '%q' "$REGISTRY_HOST")"
           remote_command+=" REGISTRY_AUTH_ENABLED=$(printf '%q' "$registry_auth_enabled")"
           remote_command+=" REGISTRY_USERNAME=$(printf '%q' "$GHCR_READ_USERNAME")"
@@ -322,6 +503,21 @@ jobs:
           remote_command+=" NETWORK_NAME=$(printf '%q' "$NETWORK_NAME")"
           remote_command+=" DOCKER_LOG_MAX_SIZE=$(printf '%q' "$DOCKER_LOG_MAX_SIZE")"
           remote_command+=" DOCKER_LOG_MAX_FILE=$(printf '%q' "$DOCKER_LOG_MAX_FILE")"
+          remote_command+=" SLOT_BLUE_NAME=$(printf '%q' "$SLOT_BLUE_NAME")"
+          remote_command+=" SLOT_GREEN_NAME=$(printf '%q' "$SLOT_GREEN_NAME")"
+          remote_command+=" SLOT_BLUE_PORT_MAPPING=$(printf '%q' "$SLOT_BLUE_PORT_MAPPING")"
+          remote_command+=" SLOT_GREEN_PORT_MAPPING=$(printf '%q' "$SLOT_GREEN_PORT_MAPPING")"
+          remote_command+=" NGINX_SITE_CONFIG=$(printf '%q' "$NGINX_SITE_CONFIG")"
+          remote_command+=" NGINX_UPSTREAM_FILE=$(printf '%q' "$NGINX_UPSTREAM_FILE")"
+          remote_command+=" HEALTH_TIMEOUT_SECONDS=$(printf '%q' "$HEALTH_TIMEOUT_SECONDS")"
+          remote_command+=" HEALTH_POLL_INTERVAL_SECONDS=$(printf '%q' "$HEALTH_POLL_INTERVAL_SECONDS")"
+          remote_command+=" DRAIN_TIMEOUT_SECONDS=$(printf '%q' "$DRAIN_TIMEOUT_SECONDS")"
+          remote_command+=" OBSERVE_TIMEOUT_SECONDS=$(printf '%q' "$OBSERVE_TIMEOUT_SECONDS")"
+          remote_command+=" STOP_GRACE_SECONDS=$(printf '%q' "$STOP_GRACE_SECONDS")"
+          remote_command+=" SMOKE_TEST_PATH=$(printf '%q' "$SMOKE_TEST_PATH")"
+          remote_command+=" PUBLIC_HEALTH_URL=$(printf '%q' "$PUBLIC_HEALTH_URL")"
+          remote_command+=" PUBLIC_HEALTH_TIMEOUT_SECONDS=$(printf '%q' "$PUBLIC_HEALTH_TIMEOUT_SECONDS")"
+          remote_command+=" MIN_DRAIN_SECONDS=$(printf '%q' "$MIN_DRAIN_SECONDS")"
           remote_command+=" bash $(printf '%q' "$REMOTE_DEPLOY_DIR/deploy-ocxp-dev.sh")"
 
           if [ "$registry_auth_enabled" = "1" ]; then

@@ -1,4 +1,4 @@
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.CoreBase.Data;
 using System.Globalization;
 using OpenCodex.CoreBase.Results;

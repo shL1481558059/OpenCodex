@@ -1,4 +1,4 @@
-namespace OpenCodex.Core.Domain;
+namespace OpenCodex.Domain;
 
 /// <summary>
 /// 日志正文在内容寻址存储中的用途。枚举值是持久化契约，新增值只能追加。

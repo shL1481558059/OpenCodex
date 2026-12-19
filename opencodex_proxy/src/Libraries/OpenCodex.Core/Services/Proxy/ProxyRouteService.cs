@@ -1,5 +1,5 @@
 using System.Text.Json;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Config;
 using OpenCodex.Core.Errors;
 using OpenCodex.CoreBase.Abstractions;

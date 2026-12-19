@@ -1,4 +1,4 @@
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.CoreBase.DTOs;
 
 namespace OpenCodex.Core.Services.Mapping;

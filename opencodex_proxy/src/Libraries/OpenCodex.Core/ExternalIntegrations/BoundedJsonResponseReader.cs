@@ -7,7 +7,7 @@ using OpenCodex.CoreBase.Abstractions;
 using OpenCodex.CoreBase.Domain.Proxy;
 using OpenCodex.ProtocolConversion;
 using OpenCodex.ProtocolConversion.Json;
-using OpenCodex.ProtocolConversion.Protocols;
+using ProtocolRequestBudgetExceededException = OpenCodex.ProtocolConversion.Errors.RequestBudgetExceededException;
 
 namespace OpenCodex.Core.ExternalIntegrations;
 
@@ -165,12 +165,12 @@ internal static class BoundedJsonResponseReader
     {
         var bytes = ProtocolJsonWriter.Measure(payload, encoder, cancellationToken);
         var maximum = ProtocolConversionParameters.Current.MaxRequestBodyBytes;
-        if (bytes > maximum) throw new RequestBudgetExceededException(maximum, bytes);
+        if (bytes > maximum) throw new ProtocolRequestBudgetExceededException(maximum, bytes);
         return bytes;
     }
 
     internal static bool IsPolicyFailure(Exception exception)
-        => exception is RequestBudgetExceededException or SnapshotPersistenceException
+        => exception is ProtocolRequestBudgetExceededException or SnapshotPersistenceException
             || exception is ProxyException { StatusCode: 413 or 507 }
             || exception is UpstreamException
             { ErrorCode: CaptureLimitCode or "response_capture_limit_exceeded" or InvalidJsonCode };

@@ -1,4 +1,4 @@
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Security;
 using OpenCodex.CoreBase.Abstractions;
 using OpenCodex.CoreBase.Caching;

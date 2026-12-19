@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using OpenCodex.Core.Config;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.CoreBase.Abstractions;
 using OpenCodex.CoreBase.Data;
 using OpenCodex.CoreBase.Domain.WebSearch;

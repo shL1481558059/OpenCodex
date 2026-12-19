@@ -1,5 +1,5 @@
 using System.Text.Json;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.CoreBase.Domain.Models;
 using OpenCodex.CoreBase.DTOs.Models;
 

@@ -48,10 +48,14 @@ services:
     platform: linux/amd64
     container_name: ${SERVICE_NAME:-ocxp}
     restart: unless-stopped
+    stop_grace_period: ${STOP_GRACE_PERIOD:-60s}
     ports:
       - "${APP_PORT_MAPPING:-127.0.0.1:8002:8080}"
+    labels:
+      com.opencodex.role: application
+      com.opencodex.slot: ${DEPLOY_SLOT:-default}
     env_file:
-      - .env
+      - ${APP_ENV_FILE:-.env}
     environment:
       - OPENCODEX_REDIS_CONNECTION=redis:6379,abortConnect=false
       # Snapshot/history spool must live on the mounted volume: the default temp
@@ -59,7 +63,11 @@ services:
       - ProxyAuditSpool__Directory=/app/logs/audit-spool
       - Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Warning
     volumes:
-      - ./logs:/app/logs
+      - ${APP_LOG_DIR:-./logs}:/app/logs
+      # Keep the legacy operator-configured key path and the repository default
+      # shared across slots so admin cookies remain decryptable after cutover.
+      - ./logs/keys:/app/logs/keys
+      - ./logs/opencodex.keys:/app/logs/opencodex.keys
     logging: *json-file-logging
     depends_on:
       postgres:
@@ -78,4 +86,4 @@ services:
 networks:
   ocxp-network:
     name: ${NETWORK_NAME:-ocxp-network}
-    driver: bridge
+    external: true

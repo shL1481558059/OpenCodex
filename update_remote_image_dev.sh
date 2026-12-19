@@ -98,6 +98,10 @@ export NETWORK_NAME="$NETWORK_NAME"
 export DOCKER_LOG_MAX_SIZE="$DOCKER_LOG_MAX_SIZE"
 export DOCKER_LOG_MAX_FILE="$DOCKER_LOG_MAX_FILE"
 
+if ! docker network inspect "$NETWORK_NAME" >/dev/null 2>&1; then
+  docker network create "$NETWORK_NAME" >/dev/null
+fi
+
 # 启动服务（优先 docker-compose v1，兼容服务器环境）
 if command -v docker-compose >/dev/null 2>&1; then
   docker-compose up -d --no-build --force-recreate

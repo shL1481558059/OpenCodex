@@ -1,4 +1,4 @@
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Services.Proxy;
 using OpenCodex.CoreBase.Domain.Models;
 using OpenCodex.CoreBase.DTOs.Proxy;

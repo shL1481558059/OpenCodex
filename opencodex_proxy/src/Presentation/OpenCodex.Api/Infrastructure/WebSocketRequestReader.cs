@@ -1,7 +1,7 @@
 using System.Net.WebSockets;
 using System.Text.Json;
 using OpenCodex.ProtocolConversion;
-using OpenCodex.ProtocolConversion.Protocols;
+using OpenCodex.ProtocolConversion.Errors;
 using OpenCodex.CoreBase.Abstractions;
 
 namespace OpenCodex.Api.Infrastructure;

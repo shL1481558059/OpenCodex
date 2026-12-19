@@ -2,7 +2,7 @@ using System.Collections;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Errors;
 using OpenCodex.ProtocolConversion;
 using OpenCodex.CoreBase.Abstractions;

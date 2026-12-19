@@ -59,6 +59,71 @@ public sealed class ModelStreamCaptureLimitRegressionTests
         Assert.Null(writer.Result);
     }
 
+    [Fact]
+    public async Task TerminalUsageAttributionDoesNotConsumeOutputFieldBudgetAndIsPreserved()
+    {
+        const int attributionItemCount = 1_577;
+        Assert.True(attributionItemCount * 6 > 8_192);
+        var attributionItems = Enumerable.Range(0, attributionItemCount).ToDictionary(
+            index => $"ctc_{index}",
+            _ => (object?)new Dictionary<string, object?>
+            {
+                ["input_tokens"] = 1,
+                ["cached_tokens"] = 0,
+                ["cache_write_tokens"] = 0,
+                ["cache_read_tokens"] = 0,
+                ["output_tokens"] = 0,
+                ["total_tokens"] = 1
+            });
+        var terminal = Terminal([Message("short response")]);
+        var response = (Dictionary<string, object?>)terminal["response"]!;
+        response["usage"] = new Dictionary<string, object?>
+        {
+            ["input_tokens"] = 340_889,
+            ["output_tokens"] = 249,
+            ["attribution"] = new Dictionary<string, object?> { ["items"] = attributionItems }
+        };
+        var wire = Event(terminal);
+        Assert.True(Encoding.UTF8.GetByteCount(wire) <= 1_000_000);
+
+        var seen = new List<string>();
+        var writer = new MultiAgentModelStreamWriter((payload, _) =>
+        {
+            seen.Add(JsonDictionaryValue.String(payload, "type"));
+            return Task.CompletedTask;
+        }, new SseFrameOptions
+        {
+            MaxEventBytes = 1_000_000,
+            MaxCaptureBytes = 64 * 1024 * 1024,
+            MaxCaptureItems = 4_096,
+            MaxCaptureFields = 8_192
+        });
+
+        await writer.WriteLinesAsync(Chunks(wire), _ => false, () => 0);
+
+        var result = Assert.IsType<Dictionary<string, object?>>(writer.Result);
+        var resultUsage = Assert.IsType<Dictionary<string, object?>>(result["usage"]);
+        var resultAttribution = Assert.IsType<Dictionary<string, object?>>(resultUsage["attribution"]);
+        var resultItems = Assert.IsType<Dictionary<string, object?>>(resultAttribution["items"]);
+        Assert.Equal(attributionItemCount, resultItems.Count);
+        Assert.Equal("completed", result["status"]);
+        Assert.Single(JsonDictionaryValue.List(result, "output"));
+        Assert.Equal(["response.completed"], seen);
+        Assert.Equal(340_889, (int)resultUsage["input_tokens"]!);
+        Assert.Contains("ctc_0", resultItems.Keys);
+
+        var byteLimitedWriter = new MultiAgentModelStreamWriter(frameOptions: new SseFrameOptions
+        {
+            MaxEventBytes = 1_000_000,
+            MaxCaptureBytes = 32 * 1024,
+            MaxCaptureItems = 4_096,
+            MaxCaptureFields = 8_192
+        });
+        var byteLimitError = await Assert.ThrowsAsync<UpstreamException>(() =>
+            byteLimitedWriter.WriteLinesAsync(Chunks(wire), _ => false, () => 0));
+        Assert.Contains("MaxCaptureBytes", byteLimitError.Message);
+    }
+
     [Theory]
     [InlineData("MaxCaptureItems")]
     [InlineData("MaxCaptureFields")]

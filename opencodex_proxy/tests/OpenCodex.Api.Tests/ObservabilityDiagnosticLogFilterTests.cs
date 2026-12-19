@@ -1,4 +1,4 @@
-using OpenCodex.Core.Domain;
+using OpenCodex.Domain;
 using OpenCodex.Core.Services;
 using OpenCodex.Core.Services.Proxy;
 using Microsoft.Extensions.Caching.Memory;
