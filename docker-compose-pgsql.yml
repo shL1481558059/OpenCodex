@@ -58,6 +58,9 @@ services:
       - ${APP_ENV_FILE:-.env}
     environment:
       - OPENCODEX_REDIS_CONNECTION=redis:6379,abortConnect=false
+      # PostgreSQL uses SCRAM; disable Npgsql's optional GSS probe so the Alpine
+      # runtime does not attempt to load libgssapi_krb5.so.2.
+      - PGGSSENCMODE=disable
       # Snapshot/history spool must live on the mounted volume: the default temp
       # directory is wiped on every --force-recreate deployment.
       - ProxyAuditSpool__Directory=/app/logs/audit-spool
