@@ -12,4 +12,6 @@ public interface IRealtimeStreamService
     Task StreamRecentErrorsAsync(HttpResponse response, CancellationToken cancellationToken);
 
     Task StreamLogsAsync(HttpResponse response, CancellationToken cancellationToken);
+
+    Task StreamHostSystemMetricsAsync(HttpResponse response, CancellationToken cancellationToken);
 }

@@ -20,19 +20,23 @@ public sealed class RealtimeStreamService : IRealtimeStreamService
 {
     private static readonly TimeSpan DefaultDebounce = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan DefaultHeartbeat = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan HostMetricsInterval = TimeSpan.FromSeconds(5);
 
     private readonly IEventBus _eventBus;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IWorkContext _workContext;
+    private readonly IHostSystemMetricsReader _hostMetricsReader;
 
     public RealtimeStreamService(
         IWorkContext workContext,
         IEventBus eventBus,
-        IServiceScopeFactory scopeFactory)
+        IServiceScopeFactory scopeFactory,
+        IHostSystemMetricsReader? hostMetricsReader = null)
     {
         _workContext = workContext;
         _eventBus = eventBus;
         _scopeFactory = scopeFactory;
+        _hostMetricsReader = hostMetricsReader ?? new HostSystemMetricsReader();
     }
 
     public async Task StreamChannelRuntimeAsync(HttpResponse response, CancellationToken cancellationToken)
@@ -134,6 +138,25 @@ public sealed class RealtimeStreamService : IRealtimeStreamService
                 await WriteFrameAsync(response, "logs", new { }, ct);
             },
             cancellationToken);
+    }
+
+    public async Task StreamHostSystemMetricsAsync(HttpResponse response, CancellationToken cancellationToken)
+    {
+        _workContext.RequireSuperadmin();
+        ProxyStreamResponseWriter.PrepareSse(response);
+
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await WriteFrameAsync(response, "metrics", _hostMetricsReader.Read(), cancellationToken);
+                await Task.Delay(HostMetricsInterval, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Client navigation or disconnect is the normal end of a status stream.
+        }
     }
 
     private static async Task WriteFrameAsync(

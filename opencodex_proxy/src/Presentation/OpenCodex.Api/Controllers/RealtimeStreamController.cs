@@ -46,4 +46,11 @@ public sealed class RealtimeStreamController : AuthenticatedApiControllerBase
         RequireUser();
         await _streamService.StreamLogsAsync(Response, HttpContext.RequestAborted);
     }
+
+    [HttpGet("/monitor/host-system/stream")]
+    public async Task HostSystemMetricsStream()
+    {
+        RequireSuperadmin();
+        await _streamService.StreamHostSystemMetricsAsync(Response, HttpContext.RequestAborted);
+    }
 }

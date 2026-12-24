@@ -302,12 +302,95 @@
         </div>
       </el-tab-pane>
 
+      <el-tab-pane v-if="session.isSuperadmin" label="服务状态" name="service-status">
+        <section class="settings-tab-panel service-status-panel" aria-labelledby="service-status-title">
+          <div class="service-status-heading">
+            <div>
+              <h3 id="service-status-title">宿主机资源</h3>
+              <div class="text-muted">主机内存与高占用进程</div>
+            </div>
+            <el-tag class="service-status-stream-tag" size="small" :type="serviceStatusStatusType" effect="plain">
+              {{ serviceStatusStatusLabel }}
+            </el-tag>
+          </div>
+
+          <div class="service-status-summary">
+            <section class="service-status-metric service-status-memory" aria-label="主机内存占用">
+              <div class="service-status-metric-label">
+                <span>内存占用</span>
+                <span class="service-status-percent">{{ hostMemoryPercentLabel }}</span>
+              </div>
+              <div class="service-status-memory-value">
+                <strong>{{ hostMemoryUsedLabel }}</strong>
+                <span><span class="service-status-value-divider">/</span> {{ hostMemoryTotalLabel }}</span>
+              </div>
+              <div
+                class="service-status-memory-track"
+                role="progressbar"
+                :aria-valuenow="hostMemoryPercent ?? 0"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-label="内存占用百分比"
+              >
+                <span :style="{ width: `${hostMemoryProgressWidth}%` }" />
+              </div>
+            </section>
+
+            <section class="service-status-metric service-status-frequency" aria-label="CPU 频率">
+              <div class="service-status-metric-label">CPU 平均当前频率</div>
+              <div class="service-status-frequency-value">
+                <strong>{{ cpuFrequencyValue }}</strong>
+                <span v-if="cpuFrequencyAvailable">GHz</span>
+              </div>
+              <div class="service-status-frequency-caption">{{ cpuFrequencyCaption }}</div>
+            </section>
+          </div>
+
+          <div class="service-process-section">
+            <div class="service-process-heading">
+              <h4>内存占用最高的进程</h4>
+              <span>TOP 5</span>
+            </div>
+
+            <div class="service-process-list" role="table" aria-label="宿主机内存占用最高的五个进程">
+              <div class="service-process-list-header" role="row">
+                <span role="columnheader">进程</span>
+                <span role="columnheader">常驻内存</span>
+              </div>
+              <div
+                v-for="(process, index) in serviceStatusProcesses"
+                :key="process.pid"
+                class="service-process-row"
+                role="row"
+              >
+                <div class="service-process-identity" role="cell">
+                  <span class="service-process-rank">{{ String(index + 1).padStart(2, "0") }}</span>
+                  <span class="service-process-name-group">
+                    <strong class="service-process-name">{{ process.name }}</strong>
+                    <span class="service-process-pid">PID {{ process.pid }}</span>
+                  </span>
+                </div>
+                <div class="service-process-memory" role="cell">
+                  <span class="service-process-memory-value">{{ formatBytes(process.rssBytes) }}</span>
+                  <span class="service-process-memory-track" aria-hidden="true">
+                    <span :style="{ width: `${process.shareOfTopProcessPercent}%` }" />
+                  </span>
+                </div>
+              </div>
+              <div v-if="!serviceStatusProcesses.length" class="service-process-empty">
+                {{ serviceStatusStreamStatus === "connecting" ? "正在读取宿主机指标…" : "暂无可用的宿主机进程数据" }}
+              </div>
+            </div>
+          </div>
+        </section>
+      </el-tab-pane>
+
     </el-tabs>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { Check, Delete, Refresh, RefreshRight } from "@element-plus/icons-vue";
 import { useSessionStore } from "@/modules/auth/stores/session";
 import { useUnsavedChanges } from "@/shared/composables/useUnsavedChanges";
@@ -315,12 +398,72 @@ import { hasModelCapability } from "../state/visionTransferState";
 import { useVisionTransferSettings } from "../composables/useVisionTransferSettings";
 import { useProxySettings } from "../composables/useProxySettings";
 import { useServiceSettings } from "../composables/useServiceSettings";
+import {
+  createHostSystemMetricsStream,
+} from "../api/systemSettings";
 
 // 过渡期保留 props 声明（集成阶段由 lead 统一移除）；页面不再读取 api/isSuperadmin。
 const session = useSessionStore();
 const sessionIsSuperadmin = computed(() => session.isSuperadmin);
 
 const activeSettingsTab = ref("vision");
+const serviceStatusMetrics = ref(null);
+const serviceStatusStreamStatus = ref("idle");
+
+function formatBytes(bytes, precision = 1) {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unitIndex = -1;
+  do {
+    value /= 1024;
+    unitIndex += 1;
+  } while (value >= 1024 && unitIndex < units.length - 1);
+  return `${value.toFixed(unitIndex >= 2 ? precision : 0)} ${units[unitIndex]}`;
+}
+
+const hostMemoryPercent = computed(() => serviceStatusMetrics.value?.memory?.usagePercent ?? null);
+const hostMemoryPercentLabel = computed(() =>
+  hostMemoryPercent.value === null ? "—" : `${hostMemoryPercent.value}%`,
+);
+const hostMemoryProgressWidth = computed(() => Math.max(0, Math.min(100, hostMemoryPercent.value ?? 0)));
+const hostMemoryUsedLabel = computed(() => formatBytes(serviceStatusMetrics.value?.memory?.usedBytes));
+const hostMemoryTotalLabel = computed(() => formatBytes(serviceStatusMetrics.value?.memory?.totalBytes, 0));
+const cpuFrequencyAvailable = computed(
+  () => typeof serviceStatusMetrics.value?.cpu?.currentFrequencyHz === "number",
+);
+const cpuFrequencyValue = computed(() => {
+  const hertz = serviceStatusMetrics.value?.cpu?.currentFrequencyHz;
+  return typeof hertz === "number" && Number.isFinite(hertz) ? (hertz / 1_000_000_000).toFixed(2) : "—";
+});
+const cpuFrequencyCaption = computed(() =>
+  cpuFrequencyAvailable.value ? "全核实时频率均值" : "当前主机未提供实时频率",
+);
+const serviceStatusProcesses = computed(() => serviceStatusMetrics.value?.processes ?? []);
+const serviceStatusStatusLabel = computed(() => {
+  if (serviceStatusStreamStatus.value === "live") {
+    return serviceStatusMetrics.value?.scope === "host" ? "宿主机 · 实时" : "当前环境 · 实时";
+  }
+  if (serviceStatusStreamStatus.value === "connecting") return "连接中";
+  if (serviceStatusStreamStatus.value === "disconnected") return "连接中断";
+  return "未连接";
+});
+const serviceStatusStatusType = computed(() =>
+  serviceStatusStreamStatus.value === "live"
+    ? "success"
+    : serviceStatusStreamStatus.value === "disconnected"
+      ? "danger"
+      : "info",
+);
+const serviceStatusStream = createHostSystemMetricsStream({
+  onMetrics: (payload) => {
+    serviceStatusMetrics.value = payload;
+  },
+  onStatus: (status) => {
+    serviceStatusStreamStatus.value = status;
+  },
+});
 
 // 视觉转移
 const {
@@ -383,6 +526,22 @@ const hasUnsavedChanges = computed(
   () => serviceDirty.value || proxyDirty.value || visionDirty.value,
 );
 useUnsavedChanges({ isDirty: () => hasUnsavedChanges.value });
+
+watch(
+  activeSettingsTab,
+  (tab) => {
+    if (tab === "service-status" && sessionIsSuperadmin.value) {
+      serviceStatusStream.start();
+    } else {
+      serviceStatusStream.stop();
+    }
+  },
+  { immediate: true },
+);
+
+onUnmounted(() => {
+  serviceStatusStream.stop();
+});
 
 onMounted(async () => {
   // 全局项仍然只有 superadmin 能读,普通 user 不发这个请求,避免一进页面就弹 403。

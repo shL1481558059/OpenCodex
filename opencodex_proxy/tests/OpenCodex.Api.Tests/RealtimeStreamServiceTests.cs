@@ -202,6 +202,31 @@ public sealed class RealtimeStreamServiceTests
         Assert.Contains("event: logs\n", body);
     }
 
+    [Fact]
+    public async Task StreamHostSystemMetricsAsync_WritesMetricsFrameAndStopsOnCancellation()
+    {
+        var context = new DefaultHttpContext();
+        var streamBody = new HeartbeatAwareStream();
+        context.Response.Body = streamBody;
+        using var cts = new CancellationTokenSource();
+        var reader = new StubHostSystemMetricsReader();
+        var service = new RealtimeStreamService(
+            new StubWorkContext(),
+            new StubEventBus(),
+            new StubScopeFactory(),
+            reader);
+
+        var streamTask = service.StreamHostSystemMetricsAsync(context.Response, cts.Token);
+        await streamBody.FirstWrite.WaitAsync(TimeSpan.FromSeconds(5));
+        cts.Cancel();
+        await streamTask;
+
+        var body = ReadBody(context.Response);
+        Assert.Contains("event: metrics\n", body);
+        Assert.Contains("\"scope\":\"host\"", body);
+        Assert.Equal(1, reader.ReadCount);
+    }
+
     private static RealtimeStreamService CreateService()
     {
         return new RealtimeStreamService(
@@ -319,6 +344,22 @@ public sealed class RealtimeStreamServiceTests
                     ((ChannelWriter<TEvent>)writer).TryWrite(evt);
                 }
             }
+        }
+    }
+
+    private sealed class StubHostSystemMetricsReader : IHostSystemMetricsReader
+    {
+        public int ReadCount { get; private set; }
+
+        public HostSystemMetricsSnapshot Read()
+        {
+            ReadCount++;
+            return new(
+                "host",
+                DateTimeOffset.UtcNow,
+                new HostMemoryMetrics(100, 50, 50),
+                new HostCpuMetrics(2_000_000_000),
+                [new HostProcessMetrics(1, "init", 10, 100)]);
         }
     }
 

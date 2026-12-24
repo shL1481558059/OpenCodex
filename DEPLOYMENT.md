@@ -249,6 +249,8 @@ docker run --rm \
   --name ocxp-dev \
   --env-file .env \
   -v "$PWD/logs:/app/logs" \
+  -v /proc:/host/proc:ro \
+  -v /sys:/host/sys:ro \
   shl148155/opencodexp:ocxp
 ```
 

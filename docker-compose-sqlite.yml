@@ -21,6 +21,9 @@ services:
       - Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Warning
     volumes:
       - ./logs:/app/logs
+      # Read-only host views used by the admin host-resource SSE stream.
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
     logging: *json-file-logging
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]

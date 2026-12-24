@@ -237,6 +237,7 @@ public static class OpenCodexServiceCollectionExtensions
         services.AddScoped<IWebSearchToolExecutor, WebSearchToolExecutor>();
         services.AddScoped<IWebSearchContinuationRepository, EfWebSearchContinuationRepository>();
         services.AddScoped<WebSearchContinuationStore>();
+        services.AddSingleton<IHostSystemMetricsReader, HostSystemMetricsReader>();
         services.AddScoped<IRealtimeStreamService, RealtimeStreamService>();
         services.AddScoped<IProxyService, ProxyService>();
         services.AddScoped<MultiAgentResponseService>();

@@ -71,6 +71,9 @@ services:
       # shared across slots so admin cookies remain decryptable after cutover.
       - ./logs/keys:/app/logs/keys
       - ./logs/opencodex.keys:/app/logs/opencodex.keys
+      # Read-only host views used by the admin host-resource SSE stream.
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
     logging: *json-file-logging
     depends_on:
       postgres:

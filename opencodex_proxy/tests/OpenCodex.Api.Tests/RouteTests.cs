@@ -52,6 +52,7 @@ public sealed class RouteTests : IClassFixture<OpenCodexApiFactory>
         Assert.Contains("/model-catalog/sync", routes);
         Assert.Contains("/model-infos/batch", routes);
         Assert.Contains("/logs", routes);
+        Assert.Contains("/monitor/host-system/stream", routes);
     }
 
 
