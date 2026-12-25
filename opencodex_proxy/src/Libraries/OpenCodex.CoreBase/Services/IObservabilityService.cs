@@ -40,6 +40,8 @@ public interface IObservabilityService
    ApiOpResult<LogDetailResponse> ReadLogById(
         Guid logId);
 
+    ApiOpResult<LogDetailContentResponse> ReadLogContentById(Guid logId, string type);
+
     /// <summary>
     /// 读取统计数据。
     /// </summary>

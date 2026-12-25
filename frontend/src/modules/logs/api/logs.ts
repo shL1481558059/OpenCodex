@@ -54,6 +54,23 @@ export interface LogDetailRecord extends LogEventRecord {
   ocr_json?: string | null;
 }
 
+export const LOG_DETAIL_CONTENT_TYPES = [
+  "request_headers",
+  "request_body",
+  "upstream_request_body",
+  "upstream_response_body",
+  "response_body",
+  "ocr_json",
+  "web_search_json",
+] as const;
+
+export type LogDetailContentType = (typeof LOG_DETAIL_CONTENT_TYPES)[number];
+
+export interface LogDetailContentRecord {
+  type: LogDetailContentType;
+  content: string | null;
+}
+
 /** 日志分页响应（后端 LogsPageResponse）。 */
 export interface LogsPageResponse {
   events?: LogEventRecord[];
@@ -134,7 +151,21 @@ export function getLogStats(params: LogQueryParams = {}, signal?: AbortSignal): 
 }
 
 export function getLogDetail(id: string | number, signal?: AbortSignal): Promise<LogDetailRecord> {
-  return request<LogDetailRecord>("/logs/" + encodeURIComponent(String(id)), { signal });
+  return request<LogDetailRecord>("/logs/" + encodeURIComponent(String(id)), {
+    query: { type: "metadata" },
+    signal,
+  });
+}
+
+export function getLogDetailContent(
+  id: string | number,
+  type: LogDetailContentType,
+  signal?: AbortSignal,
+): Promise<LogDetailContentRecord> {
+  return request<LogDetailContentRecord>("/logs/" + encodeURIComponent(String(id)), {
+    query: { type },
+    signal,
+  });
 }
 
 export function getLogFilterOptions(

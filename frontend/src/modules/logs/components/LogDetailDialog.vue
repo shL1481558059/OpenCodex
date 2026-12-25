@@ -75,15 +75,32 @@
         <el-alert v-if="selectedLog.error" class="log-detail-error" title="错误" type="error" :closable="false">
           <pre class="json-view">{{ selectedLog.error }}</pre>
         </el-alert>
-        <el-tabs style="margin-top: 16px">
-          <el-tab-pane v-for="section in sections" :key="section.key" :label="section.label">
-            <div class="json-view-frame">
-              <el-tooltip :content="`复制${section.label}`">
-                <el-button class="json-copy-button" :icon="CopyDocument" circle size="small" @click="emit('copy', section.label, selectedLog[section.key])" />
-              </el-tooltip>
-              <div class="json-view json-view--with-action json-view--pretty">
-                <VueJsonPretty :data="parseStoredJson(selectedLog[section.key]) as JSONDataType" :deep="1" show-icon show-length />
-              </div>
+        <el-tabs
+          :model-value="activeContentType"
+          style="margin-top: 16px"
+          @tab-change="emit('section-change', $event)"
+        >
+          <el-tab-pane v-for="section in sections" :key="section.key" :label="section.label" :name="section.key" lazy>
+            <div v-if="activeContentType === section.key" class="json-view-frame">
+              <el-alert v-if="contentError" :title="contentError" type="error" :closable="false">
+                <el-button size="small" @click="emit('retry-section')">重试</el-button>
+              </el-alert>
+              <div v-else-if="contentLoading" class="json-view-loading">正在加载{{ section.label }}…</div>
+              <template v-else-if="contentType === section.key">
+                <el-tooltip :content="`复制${section.label}`">
+                  <el-button
+                    class="json-copy-button"
+                    :icon="CopyDocument"
+                    circle
+                    size="small"
+                    @click="emit('copy', section.label, detailContent)"
+                  />
+                </el-tooltip>
+                <div class="json-view json-view--with-action json-view--pretty">
+                  <VueJsonPretty :data="parseStoredJson(detailContent) as JSONDataType" :deep="1" show-icon show-length />
+                </div>
+              </template>
+              <div v-else class="json-view-loading">正在加载{{ section.label }}…</div>
             </div>
           </el-tab-pane>
         </el-tabs>
@@ -97,7 +114,7 @@ import { CopyDocument } from "@element-plus/icons-vue";
 import VueJsonPretty from "vue-json-pretty";
 import type { JSONDataType } from "vue-json-pretty/types/utils";
 import "vue-json-pretty/lib/styles.css";
-import type { LogDetailRecord } from "../api/logs";
+import type { LogDetailContentType, LogDetailRecord } from "../api/logs";
 import { formatDecodeTps, formatEndToEndTps } from "../state/logTps";
 import {
   formatChannelName, formatCost, formatInboundModel, formatLatencyValue, formatRequestStatus,
@@ -105,7 +122,17 @@ import {
   requestStatusTagType, requestTypeTagType, resolveDisplayStatus,
 } from "../state/logFormat";
 
-defineProps<{ isMobile: boolean; loading: boolean; error: string; selectedLog: LogDetailRecord | null }>();
+defineProps<{
+  isMobile: boolean;
+  loading: boolean;
+  error: string;
+  selectedLog: LogDetailRecord | null;
+  activeContentType: LogDetailContentType;
+  detailContent: string | null;
+  contentType: LogDetailContentType | null;
+  contentLoading: boolean;
+  contentError: string;
+}>();
 const visible = defineModel<boolean>({ required: true });
 // 详情请求和关闭后的资源释放仍归页面，展示不持有第二份详情。
 const emit = defineEmits<{
@@ -113,6 +140,8 @@ const emit = defineEmits<{
   "open-parent": [id: string];
   related: [requestId: string, requestType: "ocr" | "attempt" | "main"];
   copy: [label: string, value: string | null | undefined];
+  "section-change": [type: LogDetailContentType];
+  "retry-section": [];
 }>();
 const sections = [
   { key: "request_headers", label: "请求头" },
@@ -131,6 +160,14 @@ const sections = [
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
+}
+
+.json-view-loading {
+  display: grid;
+  min-height: 160px;
+  place-items: center;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
 }
 
 @media (max-width: 600px) {

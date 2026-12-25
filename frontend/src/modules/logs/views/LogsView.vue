@@ -179,10 +179,17 @@
       :loading="logDetailLoading"
       :error="logDetailError"
       :selected-log="selectedLog"
+      :active-content-type="logDetail.activeContentType.value"
+      :detail-content="logDetail.content.value"
+      :content-type="logDetail.contentType.value"
+      :content-loading="logDetail.contentLoading.value"
+      :content-error="logDetail.contentError.value"
       @closed="logDetail.reset"
       @open-parent="openLogDetailById"
       @related="openRelatedLogs"
       @copy="copyLogDetailContent"
+      @section-change="loadLogDetailSection"
+      @retry-section="logDetail.retryContent"
     />
   </div>
 </template>
@@ -407,6 +414,10 @@ function openLogDetail(row) {
 
 function openLogDetailById(logId) {
   void logDetail.openById(logId);
+}
+
+function loadLogDetailSection(type) {
+  void logDetail.loadContent(type);
 }
 
 function openRelatedLogs(requestId, requestType) {

@@ -39,6 +39,11 @@ public sealed class ObservabilityQueryService : IObservabilityQueryService
         return _observability.ReadLogById(logId);
     }
 
+    public ApiOpResult<LogDetailContentResponse> ReadLogContentById(Guid logId, string type)
+    {
+        return _observability.ReadLogContentById(logId, type);
+    }
+
     public ApiOpResult<ActiveChannelQueueResponse> ReadActiveChannelQueue()
     {
         return _observability.ReadActiveChannelQueue();

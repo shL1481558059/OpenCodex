@@ -50,6 +50,49 @@ public sealed class ObservabilityServiceTests
             new ServiceCollection().AddMemoryCache().BuildServiceProvider().GetRequiredService<IMemoryCache>());
     }
 
+    [Fact]
+    public void ReadLogById_ReturnsMetadataWithoutLargeBodyContent()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), "opencodex-api-tests", $"{Guid.NewGuid():N}.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        var logId = Guid.NewGuid();
+        var largeBody = new string('x', 128 * 1024);
+
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            context.Database.Migrate();
+            context.Users.Add(new User
+            {
+                Id = AdminUserId,
+                Username = "admin",
+                PasswordHash = "hash",
+                Role = "superadmin",
+                Enabled = true
+            });
+            context.RequestLogs.Add(new RequestLog
+            {
+                Id = logId,
+                RequestId = "large-detail",
+                OwnerUserId = AdminUserId,
+                CreatedAt = 1,
+                RequestType = ProxyRequestTypes.Main,
+                LifecycleStatus = ProxyRequestLifecycleStatus.Success,
+                StatusCode = 200
+            });
+            context.SaveChanges();
+            new LogContentStore(context).Write(logId, new Dictionary<RequestLogContentSlot, string?>
+            {
+                [RequestLogContentSlot.RequestBody] = largeBody
+            });
+        }
+
+        var detail = CreateService(dbPath).ReadLogById(logId);
+
+        Assert.True(detail.Succeeded);
+        Assert.Equal(logId, detail.Payload!.Id);
+        Assert.Null(detail.Payload.RequestBody);
+    }
+
     /// <summary>
     /// 五种统计入口共享半开时间窗与 owner/request_type 口径，输入筛选不能被改写。
     /// </summary>
@@ -627,8 +670,12 @@ public sealed class ObservabilityServiceTests
         var detail = service.ReadLogById(attemptLogId);
         Assert.True(detail.Succeeded);
         Assert.Equal(ProxyRequestTypes.Attempt, detail.Payload!.RequestType);
-        Assert.Contains("\"route_attempt_number\":1", detail.Payload.ResponseBody, StringComparison.Ordinal);
-        Assert.Contains("\"rate_limit_exceeded\"", detail.Payload.UpstreamResponseBody, StringComparison.Ordinal);
+        Assert.Null(detail.Payload.ResponseBody);
+        Assert.Null(detail.Payload.UpstreamResponseBody);
+        var responseBody = service.ReadLogContentById(attemptLogId, "response_body");
+        var upstreamResponseBody = service.ReadLogContentById(attemptLogId, "upstream_response_body");
+        Assert.Contains("\"route_attempt_number\":1", responseBody.Payload!.Content, StringComparison.Ordinal);
+        Assert.Contains("\"rate_limit_exceeded\"", upstreamResponseBody.Payload!.Content, StringComparison.Ordinal);
 
         var requestTypeOptions = service.ReadLogFilterOption(
             "request_type",
@@ -637,6 +684,81 @@ public sealed class ObservabilityServiceTests
         Assert.True(requestTypeOptions.Succeeded);
         var options = Assert.IsType<List<string>>(requestTypeOptions.Payload!["request_types"]);
         Assert.Contains(ProxyRequestTypes.Attempt, options);
+    }
+
+    [Fact]
+    public void ReadLogContentById_OnlyReturnsTheRequestedSlotAndValidatesTypeAndOwner()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), "opencodex-api-tests", $"{Guid.NewGuid():N}.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        var ownLogId = Guid.NewGuid();
+        var otherUserId = Guid.NewGuid();
+        var otherLogId = Guid.NewGuid();
+
+        using (var context = OpenCodexDbContextFactory.Create("sqlite", $"Data Source={dbPath}"))
+        {
+            context.Database.Migrate();
+            context.Users.AddRange(
+                new User { Id = AdminUserId, Username = "admin", PasswordHash = "hash", Role = "superadmin", Enabled = true },
+                new User { Id = otherUserId, Username = "other", PasswordHash = "hash", Role = "user", Enabled = true });
+            context.RequestLogs.AddRange(
+                new RequestLog
+                {
+                    Id = ownLogId,
+                    RequestId = "own-log",
+                    OwnerUserId = AdminUserId,
+                    CreatedAt = 1,
+                    RequestType = ProxyRequestTypes.Main,
+                    LifecycleStatus = ProxyRequestLifecycleStatus.Success,
+                    StatusCode = 200
+                },
+                new RequestLog
+                {
+                    Id = otherLogId,
+                    RequestId = "other-log",
+                    OwnerUserId = otherUserId,
+                    CreatedAt = 1,
+                    RequestType = ProxyRequestTypes.Main,
+                    LifecycleStatus = ProxyRequestLifecycleStatus.Success,
+                    StatusCode = 200
+                });
+            context.SaveChanges();
+            new LogContentStore(context).Write(ownLogId, new Dictionary<RequestLogContentSlot, string?>
+            {
+                [RequestLogContentSlot.RequestBody] = "{\"own\":true}",
+                [RequestLogContentSlot.ResponseBody] = "{\"otherSlot\":true}"
+            });
+            var unrequestedReference = context.RequestLogContentRefs.AsNoTracking()
+                .Single(reference => reference.RequestLogId == ownLogId && reference.Slot == RequestLogContentSlot.ResponseBody);
+            var unrequestedChunk = context.LogContentManifestChunks.AsNoTracking()
+                .Where(chunk => chunk.ManifestId == unrequestedReference.ManifestId)
+                .OrderBy(chunk => chunk.Ordinal)
+                .First();
+            context.LogContentBlocks.Single(block => block.Id == unrequestedChunk.BlockId).Sha256 = new string('0', 64);
+            context.SaveChanges();
+            new LogContentStore(context).Write(otherLogId, new Dictionary<RequestLogContentSlot, string?>
+            {
+                [RequestLogContentSlot.RequestBody] = "{\"owner\":\"other\"}"
+            });
+        }
+
+        var service = CreateService(
+            dbPath,
+            currentUserId: AdminUserId,
+            currentUsername: "admin",
+            currentRole: "user");
+
+        var requested = service.ReadLogContentById(ownLogId, "request_body");
+        var invalidType = service.ReadLogContentById(ownLogId, "all");
+        var otherOwner = service.ReadLogContentById(otherLogId, "request_body");
+
+        Assert.True(requested.Succeeded);
+        Assert.Equal("request_body", requested.Payload!.Type);
+        Assert.Equal("{\"own\":true}", requested.Payload.Content);
+        Assert.False(invalidType.Succeeded);
+        Assert.Equal(400, invalidType.Code);
+        Assert.False(otherOwner.Succeeded);
+        Assert.Equal(404, otherOwner.Code);
     }
 
     [Fact]
@@ -1391,6 +1513,13 @@ public sealed class ObservabilityServiceTests
         Assert.Equal("deepseek/deepseek-v4.1-flash", peakJson.RootElement.GetProperty("upstream_response_model").GetString());
         Assert.Equal(JsonValueKind.Null, nullJson.RootElement.GetProperty("upstream_response_model").ValueKind);
         Assert.Equal("resp-model", detailJson.RootElement.GetProperty("upstream_response_model").GetString());
+        Assert.False(detailJson.RootElement.TryGetProperty("request_headers", out _));
+        Assert.False(detailJson.RootElement.TryGetProperty("request_body", out _));
+        Assert.False(detailJson.RootElement.TryGetProperty("upstream_request_body", out _));
+        Assert.False(detailJson.RootElement.TryGetProperty("upstream_response_body", out _));
+        Assert.False(detailJson.RootElement.TryGetProperty("response_body", out _));
+        Assert.False(detailJson.RootElement.TryGetProperty("web_search_json", out _));
+        Assert.False(detailJson.RootElement.TryGetProperty("ocr_json", out _));
     }
 
     private static RequestLogEventDto LogEvent(string? pricingPhase, string? upstreamResponseModel = null)

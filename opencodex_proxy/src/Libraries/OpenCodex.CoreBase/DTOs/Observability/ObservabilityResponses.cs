@@ -849,42 +849,49 @@ public sealed class LogDetailResponse
     /// 获取请求头内容。
     /// </summary>
     [JsonPropertyName("request_headers")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RequestHeaders { get; }
 
     /// <summary>
     /// 获取请求体内容。
     /// </summary>
     [JsonPropertyName("request_body")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RequestBody { get; }
 
     /// <summary>
     /// 获取上游请求体内容。
     /// </summary>
     [JsonPropertyName("upstream_request_body")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? UpstreamRequestBody { get; }
 
     /// <summary>
     /// 获取上游响应体内容。
     /// </summary>
     [JsonPropertyName("upstream_response_body")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? UpstreamResponseBody { get; }
 
     /// <summary>
     /// 获取响应体内容。
     /// </summary>
     [JsonPropertyName("response_body")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ResponseBody { get; }
 
     /// <summary>
     /// 获取联网搜索记录内容。
     /// </summary>
     [JsonPropertyName("web_search_json")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? WebSearchJson { get; }
 
     /// <summary>
     /// 获取 OCR 记录内容。
     /// </summary>
     [JsonPropertyName("ocr_json")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? OcrJson { get; }
 
     /// <summary>
@@ -979,6 +986,24 @@ public sealed class LogDetailResponse
             logEvent.PricingPhase,
             logEvent.UpstreamResponseModel);
     }
+}
+
+/// <summary>
+/// 表示日志详情中单个内容槽位的响应。
+/// </summary>
+public sealed class LogDetailContentResponse
+{
+    public LogDetailContentResponse(string type, string? content)
+    {
+        Type = type;
+        Content = content;
+    }
+
+    [JsonPropertyName("type")]
+    public string Type { get; }
+
+    [JsonPropertyName("content")]
+    public string? Content { get; }
 }
 
 /// <summary>

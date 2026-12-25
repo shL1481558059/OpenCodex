@@ -21,6 +21,8 @@ public interface IObservabilityQueryService
 
     ApiOpResult<LogDetailResponse> ReadLogById(Guid logId);
 
+    ApiOpResult<LogDetailContentResponse> ReadLogContentById(Guid logId, string type);
+
     ApiOpResult<ActiveChannelQueueResponse> ReadActiveChannelQueue();
 
     ApiOpResult<IReadOnlyList<RecentErrorItemResponse>> ReadRecentErrors(int limit);

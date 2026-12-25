@@ -72,10 +72,12 @@ public sealed class ObservabilityController : AuthenticatedApiControllerBase
     }
 
     [HttpGet("/logs/{logId:guid}")]
-    public IActionResult LogDetail(Guid logId)
+    public IActionResult LogDetail(Guid logId, string type = "metadata")
     {
         RequireUser();
-        return Api(_observability.ReadLogById(logId));
+        return string.Equals(type, "metadata", StringComparison.Ordinal)
+            ? Api(_observability.ReadLogById(logId))
+            : Api(_observability.ReadLogContentById(logId, type));
     }
 
     [HttpDelete("/logs")]

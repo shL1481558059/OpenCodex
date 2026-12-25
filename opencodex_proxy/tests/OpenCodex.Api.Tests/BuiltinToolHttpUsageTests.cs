@@ -97,8 +97,8 @@ public sealed class BuiltinToolHttpUsageTests
             var usage = Assert.Single(completed).GetProperty("usage");
             Assert.Equal(3, usage.GetProperty("output_tokens_details").GetProperty("reasoning_tokens").GetInt32());
             Assert.Equal(cacheRead, usage.GetProperty("input_tokens_details").GetProperty("cached_tokens").GetInt32());
-            var detail = await AdminAsync(client, cookie, HttpMethod.Get, "/logs/" + logId, null);
-            using var loggedResponse = JsonDocument.Parse(detail.GetProperty("response_body").GetString()!);
+            var detail = await AdminAsync(client, cookie, HttpMethod.Get, "/logs/" + logId + "?type=response_body", null);
+            using var loggedResponse = JsonDocument.Parse(detail.GetProperty("content").GetString()!);
             Assert.Equal(3, loggedResponse.RootElement.GetProperty("usage").GetProperty("output_tokens_details")
                 .GetProperty("reasoning_tokens").GetInt32());
         }

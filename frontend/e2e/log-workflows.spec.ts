@@ -13,6 +13,7 @@ const detail = {
 
 async function setup(page: Page) {
   const queries: URLSearchParams[] = [];
+  const contentRequests: Array<{ id: string; type: string }> = [];
   await page.route(/\/logs(?:\?.*)?$/, async route => {
     if (route.request().resourceType() === "document") {
       await route.continue();
@@ -23,14 +24,33 @@ async function setup(page: Page) {
     await route.fulfill({ json: { events: [detail], total: 100, page: Number(query.get("page")), page_size: Number(query.get("page_size")) } });
   });
   await page.route(/\/logs\/(?:main-log|parent-log)(?:\?.*)?$/, async route => {
-    const parent = new URL(route.request().url()).pathname.endsWith("/parent-log");
-    await route.fulfill({ json: parent ? { ...detail, id: "parent-log", request_id: "parent-request" }
-      : { ...detail, parent_request_log_id: "parent-log" } });
+    const url = new URL(route.request().url());
+    const id = url.pathname.endsWith("/parent-log") ? "parent-log" : "main-log";
+    const log = id === "parent-log" ? { ...detail, id, request_id: "parent-request" }
+      : { ...detail, parent_request_log_id: "parent-log" };
+    const type = url.searchParams.get("type") ?? "metadata";
+    if (type === "metadata") {
+      const {
+        request_headers: _requestHeaders,
+        request_body: _requestBody,
+        upstream_request_body: _upstreamRequestBody,
+        upstream_response_body: _upstreamResponseBody,
+        response_body: _responseBody,
+        ocr_json: _ocrJson,
+        web_search_json: _webSearchJson,
+        ...metadata
+      } = log;
+      await route.fulfill({ json: metadata });
+      return;
+    }
+    contentRequests.push({ id, type });
+    const content = log[type as keyof typeof detail];
+    await route.fulfill({ json: { type, content: content ?? null } });
   });
   await login(page);
   await gotoPage(page, findMenuPage("logs"));
   await expect(page.getByText("log-model", { exact: true }).first()).toBeVisible();
-  return { queries };
+  return { queries, contentRequests };
 }
 
 test.describe("日志工作流", () => {
@@ -178,9 +198,9 @@ test.describe("日志工作流", () => {
     expectNoPageIssues(issues);
   });
 
-  test("详情、七段 JSON、父日志与 attempt 筛选保留原导航", async ({ page }) => {
+  test("详情按当前 Tab 加载内容并保留父日志与 attempt 导航", async ({ page }) => {
     const issues = trackPageIssues(page);
-    const { queries } = await setup(page);
+    const { queries, contentRequests } = await setup(page);
     await page.getByRole("button", { name: "详情", exact: true }).first().click();
     const dialog = page.getByRole("dialog", { name: "日志详情", exact: true });
     await expect(dialog).toContainText("request-1");
@@ -188,6 +208,16 @@ test.describe("日志工作流", () => {
     await expect(dialog).toContainText("5.0 tok/s");
     await expect(dialog.getByRole("tab")).toHaveCount(7);
     await expect(dialog).toContainText("X-Log");
+    expect(contentRequests).toEqual([{ id: "main-log", type: "request_headers" }]);
+    await dialog.getByRole("tab", { name: "转换后请求", exact: true }).click();
+    await expect(dialog).toContainText("input");
+    expect(contentRequests).toEqual([
+      { id: "main-log", type: "request_headers" },
+      { id: "main-log", type: "upstream_request_body" },
+    ]);
+    await dialog.getByRole("tab", { name: "请求头", exact: true }).click();
+    await expect(dialog).toContainText("X-Log");
+    expect(contentRequests).toHaveLength(2);
     await page.screenshot({ path: "../output/playwright/log-detail-desktop.png", fullPage: true, animations: "disabled" });
     await dialog.getByRole("button", { name: "#parent-log", exact: true }).click();
     await expect(dialog).toContainText("parent-request");

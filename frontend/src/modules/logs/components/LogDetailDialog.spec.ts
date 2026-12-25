@@ -20,7 +20,19 @@ afterEach(() => mounted.splice(0).forEach(wrapper => wrapper.unmount()));
 async function render(overrides = {}) {
   const wrapper = mount(LogDetailDialog, {
     attachTo: document.body,
-    props: { modelValue: true, isMobile: false, loading: false, error: "", selectedLog: detail, ...overrides },
+    props: {
+      modelValue: true,
+      isMobile: false,
+      loading: false,
+      error: "",
+      selectedLog: detail,
+      activeContentType: "request_headers",
+      detailContent: detail.request_headers ?? null,
+      contentType: "request_headers",
+      contentLoading: false,
+      contentError: "",
+      ...overrides,
+    },
     global: { plugins: [ElementPlus] },
   });
   mounted.push(wrapper);
@@ -44,18 +56,39 @@ describe("LogDetailDialog", () => {
     expect(wrapper.findComponent(ElDescriptions).props("column")).toBe(1);
   });
 
-  it("保留七个 JSON tabs 的次序、原字段及复制命令，不改父对象", async () => {
+  it("保留七个 Tab 次序，但只挂载当前 Tab 的 JSON 并复制其已加载内容", async () => {
     const wrapper = await render();
     const tabs = wrapper.findAllComponents(ElTabPane);
     expect(tabs.map(tab => tab.props("label"))).toEqual([
       "请求头", "原始请求", "转换后请求", "转换前响应", "转换后响应", "OCR 元数据", "Web Search",
     ]);
     const json = wrapper.findAllComponents(VueJsonPretty);
+    expect(json).toHaveLength(1);
     expect(json[0].props("data")).toEqual({ "X-Test": "value" });
-    expect(json.every(component => component.props("deep") === 1)).toBe(true);
+    expect(json[0].props("deep")).toBe(1);
     await tabs[0].findComponent(ElButton).trigger("click");
     expect(wrapper.emitted("copy")).toEqual([["请求头", detail.request_headers]]);
     expect(detail.request_headers).toBe('{"X-Test":"value"}');
+  });
+
+  it("切到其他 Tab 时只渲染该 Tab，保留局部加载和失败重试状态", async () => {
+    const wrapper = await render({
+      activeContentType: "request_body",
+      detailContent: '{"messages":[]}',
+      contentType: "request_body",
+    });
+    expect(wrapper.findAllComponents(VueJsonPretty)).toHaveLength(1);
+    expect(wrapper.findComponent(VueJsonPretty).props("data")).toEqual({ messages: [] });
+
+    await wrapper.setProps({ contentLoading: true, detailContent: null, contentType: "response_body" });
+    expect(wrapper.findAllComponents(VueJsonPretty)).toHaveLength(0);
+    expect(wrapper.text()).toContain("正在加载原始请求");
+
+    await wrapper.setProps({ contentLoading: false, contentError: "读取失败" });
+    expect(wrapper.text()).toContain("读取失败");
+    const retry = wrapper.findAllComponents(ElButton).find(button => button.text() === "重试");
+    await retry?.trigger("click");
+    expect(wrapper.emitted("retry-section")).toEqual([[]]);
   });
 
   it("父日志和主请求关联动作保留原载荷，缺 ID 时禁用关联", async () => {
@@ -84,6 +117,7 @@ describe("LogDetailDialog", () => {
     expect(wrapper.findComponent(ElDescriptions).exists()).toBe(false);
     await wrapper.setProps({ error: "", loading: false, selectedLog: { ...detail, error: "upstream raw error", request_headers: "not json" } });
     expect(wrapper.text()).toContain("upstream raw error");
+    await wrapper.setProps({ detailContent: "not json", contentType: "request_headers" });
     expect(wrapper.findAllComponents(VueJsonPretty)[0].props("data")).toBe("not json");
   });
 

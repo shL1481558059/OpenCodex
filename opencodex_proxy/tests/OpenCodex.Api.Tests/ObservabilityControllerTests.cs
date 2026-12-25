@@ -59,6 +59,27 @@ public sealed class ObservabilityControllerTests
         Assert.Equal("thread:abc", service.LastFilters!["conversation_key"]);
     }
 
+    [Fact]
+    public async Task LogDetail_ForwardsRequestedContentTypeAndRequiresAuthentication()
+    {
+        var logId = Guid.NewGuid();
+        var service = new CapturingObservabilityService();
+        await SendRequestAsync(service, $"/logs/{logId}", new());
+
+        Assert.Equal(logId, service.LastLogId);
+        Assert.Equal("metadata", service.LastLogDetailType);
+
+        await SendRequestAsync(service, $"/logs/{logId}", new() { ["type"] = "request_body" });
+
+        Assert.Equal(logId, service.LastLogId);
+        Assert.Equal("request_body", service.LastLogDetailType);
+
+        var anonymous = new CapturingObservabilityService();
+        await SendRequestAsync(anonymous, $"/logs/{logId}", new() { ["type"] = "request_body" }, authenticated: false);
+        Assert.Null(anonymous.LastLogId);
+        Assert.Null(anonymous.LastLogDetailType);
+    }
+
     /// <summary>
     /// 七个端点保留完整字符串值和各自的字段范围，不把 query 提前改成数值或布尔校验。
     /// </summary>
@@ -201,6 +222,8 @@ public sealed class ObservabilityControllerTests
         public object? LastEnd { get; private set; }
         public string? LastField { get; private set; }
         public object? LastQuery { get; private set; }
+        public Guid? LastLogId { get; private set; }
+        public string? LastLogDetailType { get; private set; }
 
         public ApiOpResult<LogsPageResponse> ReadLogsPage(object? page, object? pageSize, IReadOnlyDictionary<string, object?> filters)
         {
@@ -218,7 +241,19 @@ public sealed class ObservabilityControllerTests
             return ApiOpResult<IReadOnlyDictionary<string, object>>.Fail(500, "captured");
         }
 
-        public ApiOpResult<LogDetailResponse> ReadLogById(Guid logId) => throw new NotSupportedException();
+        public ApiOpResult<LogDetailResponse> ReadLogById(Guid logId)
+        {
+            LastLogId = logId;
+            LastLogDetailType = "metadata";
+            return ApiOpResult<LogDetailResponse>.Fail(500, "captured");
+        }
+
+        public ApiOpResult<LogDetailContentResponse> ReadLogContentById(Guid logId, string type)
+        {
+            LastLogId = logId;
+            LastLogDetailType = type;
+            return ApiOpResult<LogDetailContentResponse>.Fail(500, "captured");
+        }
         public ApiOpResult<StatsResponse> ReadStats(string rangeKey, object? startTs, object? endTs, IReadOnlyDictionary<string, object?> filters)
         {
             LastFilters = filters;

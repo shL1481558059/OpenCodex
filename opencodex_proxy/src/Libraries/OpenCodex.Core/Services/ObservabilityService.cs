@@ -18,6 +18,18 @@ namespace OpenCodex.Core.Services;
 
 public sealed partial class ObservabilityService : IObservabilityService
 {
+    private static readonly IReadOnlyDictionary<string, RequestLogContentSlot> LogDetailContentTypes =
+        new Dictionary<string, RequestLogContentSlot>(StringComparer.Ordinal)
+        {
+            ["request_headers"] = RequestLogContentSlot.RequestHeaders,
+            ["request_body"] = RequestLogContentSlot.RequestBody,
+            ["upstream_request_body"] = RequestLogContentSlot.UpstreamRequestBody,
+            ["upstream_response_body"] = RequestLogContentSlot.UpstreamResponseBody,
+            ["response_body"] = RequestLogContentSlot.ResponseBody,
+            ["web_search_json"] = RequestLogContentSlot.WebSearchJson,
+            ["ocr_json"] = RequestLogContentSlot.OcrJson
+        };
+
     private static readonly HashSet<string> RequestStatusValues = new(StringComparer.Ordinal)
     {
         ProxyRequestLifecycleStatus.Queued,
@@ -146,6 +158,28 @@ public sealed partial class ObservabilityService : IObservabilityService
                 log,
                 ReadApiKeyNames(new[] { log.ApiKeyId }),
                 ReadChannelNames(new[] { log.ChannelId?.ToString() })));
+    }
+
+    public ApiOpResult<LogDetailContentResponse> ReadLogContentById(Guid logId, string type)
+    {
+        if (!LogDetailContentTypes.TryGetValue(type, out var slot))
+        {
+            return ApiOpResult<LogDetailContentResponse>.Fail(400, "unsupported log detail content type");
+        }
+
+        var (currentUsername, isSuperadmin) = CurrentScope();
+        var filters = ScopedFilters(
+            new Dictionary<string, object?>(StringComparer.Ordinal),
+            currentUsername,
+            isSuperadmin);
+        var log = ReadLogById(logId, filters);
+        if (log is null)
+        {
+            return ApiOpResult<LogDetailContentResponse>.Fail(404, "log not found");
+        }
+
+        return ApiOpResult<LogDetailContentResponse>.Succeed(
+            new LogDetailContentResponse(type, _contentStore.Read(log.Id, slot)));
     }
 
     public ApiOpResult<ActiveChannelQueueResponse> ReadActiveChannelQueue()
@@ -426,7 +460,6 @@ public sealed partial class ObservabilityService : IObservabilityService
             return null;
         }
 
-        var content = _contentStore.Read(log.Id);
         var ownerUsername = _userRepository.TableNoTracking
             .Where(u => u.Id == log.OwnerUserId)
             .Select(u => u.Username)
@@ -434,7 +467,7 @@ public sealed partial class ObservabilityService : IObservabilityService
         var attemptStats = BuildAttemptStats([log]);
         return MapRequestLog(
             log,
-            content,
+            LogContentSnapshot.Empty,
             ownerUsername,
             attemptStats.TryGetValue(log.Id, out var stats)
                 ? stats

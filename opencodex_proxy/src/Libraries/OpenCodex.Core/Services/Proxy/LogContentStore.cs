@@ -208,9 +208,20 @@ internal sealed class LogContentStore
 
     public LogContentSnapshot Read(Guid requestLogId)
     {
+        return Read(requestLogId, slot: null);
+    }
+
+    public string? Read(Guid requestLogId, RequestLogContentSlot slot)
+    {
+        return Read(requestLogId, (RequestLogContentSlot?)slot).Get(slot);
+    }
+
+    private LogContentSnapshot Read(Guid requestLogId, RequestLogContentSlot? slot)
+    {
         var references = _context.RequestLogContentRefs
             .AsNoTracking()
             .Where(reference => reference.RequestLogId == requestLogId)
+            .Where(reference => slot == null || reference.Slot == slot.Value)
             .ToList();
         if (references.Count == 0)
         {
